@@ -3,6 +3,7 @@ package com.nickwoluff.fawoo.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -15,12 +16,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -31,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -45,6 +50,8 @@ import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.SwipeLeft
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,10 +64,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,8 +84,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -81,6 +95,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -111,6 +126,7 @@ fun SettingsScreen(
     onLanguage: (AppLanguage) -> Unit,
     onNotifications: (Boolean) -> Unit,
     onClearCache: suspend () -> Unit,
+    readCacheSize: suspend () -> Long = { 0L },
 ) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -118,6 +134,19 @@ fun SettingsScreen(
     val cacheClearedText = stringResource(R.string.cache_cleared)
     val cacheFailedText = stringResource(R.string.retry_later)
     var clearingCache by remember { mutableStateOf(false) }
+    var confirmClearCache by rememberSaveable { mutableStateOf(false) }
+    var cacheSize by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(clearingCache) {
+        if (!clearingCache) {
+            cacheSize = try {
+                readCacheSize()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -173,34 +202,47 @@ fun SettingsScreen(
                 leadingIcon = Icons.Filled.Storage,
                 title = stringResource(R.string.cache_clear),
                 enabled = !clearingCache,
-                onClick = {
-                    clearingCache = true
-                    scope.launch {
-                        val message = try {
-                            onClearCache()
-                            cacheClearedText
-                        } catch (error: kotlinx.coroutines.CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            cacheFailedText
-                        } finally {
-                            clearingCache = false
-                        }
-                        snackbar.showSnackbar(message)
-                    }
-                },
+                trailing = { Text(cacheSize?.let { Formatter.formatShortFileSize(context, it) } ?: "—") },
+                onClick = { confirmClearCache = true },
             )
         }
-
         Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)) {
             SettingsActionRow(
                 leadingIcon = Icons.Filled.Info,
                 title = stringResource(R.string.about_title),
-                subtitle = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
                 showChevron = true,
                 onClick = onOpenAbout,
             )
         }
+    }
+    if (confirmClearCache) {
+            AlertDialog(
+                onDismissRequest = { confirmClearCache = false },
+                title = { Text(stringResource(R.string.cache_clear)) },
+                text = { Text(stringResource(R.string.cache_clear_confirm)) },
+                dismissButton = {
+                    TextButton(onClick = { confirmClearCache = false }) { Text(stringResource(R.string.action_cancel)) }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmClearCache = false
+                        clearingCache = true
+                        scope.launch {
+                            val message = try {
+                                onClearCache()
+                                cacheClearedText
+                            } catch (error: kotlinx.coroutines.CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                cacheFailedText
+                            } finally {
+                                clearingCache = false
+                            }
+                            snackbar.showSnackbar(message)
+                        }
+                    }) { Text(stringResource(R.string.action_clear)) }
+                },
+            )
     }
 }
 
@@ -212,6 +254,8 @@ fun ThemeSettingsScreen(
     onDynamicColor: (Boolean) -> Unit,
     onAccent: (AccentColor) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
+    onShowRatingBadges: (Boolean) -> Unit = {},
+    onPredictiveBack: (Boolean) -> Unit = {},
 ) {
     val classic = theme.accent == AccentColor.CLASSIC
     val paletteEnabled = theme.dynamicColor || !classic
@@ -225,6 +269,15 @@ fun ThemeSettingsScreen(
                 items = ThemeMode.entries.map { themeModeLabel(it) },
                 selectedIndex = theme.themeMode.ordinal,
                 onSelected = { onThemeMode(ThemeMode.entries[it]) },
+            )
+        }
+        SettingsSection(stringResource(R.string.appearance_section)) {
+            SettingsSwitchRow(
+                leadingIcon = Icons.Filled.Visibility,
+                title = stringResource(R.string.rating_badges),
+                subtitle = stringResource(R.string.rating_badges_summary),
+                checked = theme.showRatingBadges,
+                onCheckedChange = onShowRatingBadges,
             )
         }
 
@@ -259,6 +312,15 @@ fun ThemeSettingsScreen(
                 onSelected = { onPaletteStyle(PaletteStyle.entries[it]) },
             )
         }
+        SettingsSection(stringResource(R.string.navigation_section)) {
+            SettingsSwitchRow(
+                leadingIcon = Icons.Filled.SwipeLeft,
+                title = stringResource(R.string.predictive_back),
+                subtitle = stringResource(R.string.predictive_back_summary),
+                checked = theme.predictiveBackEnabled,
+                onCheckedChange = onPredictiveBack,
+            )
+        }
     }
 }
 
@@ -290,9 +352,10 @@ fun AboutScreen(onBack: () -> Unit, onOpenVersion: () -> Unit) {
                 showChevron = true,
                 leadingContent = {
                     AsyncImage(
-                        model = "https://github.com/NickWoluff.png?size=96",
+                        model = "https://github.com/NickWoluff.png?size=192",
                         contentDescription = null,
-                        modifier = Modifier.size(32.dp).clip(CircleShape),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(48.dp).clip(CircleShape),
                     )
                 },
                 onClick = { context.openInBrowser("https://github.com/NickWoluff") },
@@ -336,6 +399,24 @@ fun VersionScreen(
     onAutoCheck: (Boolean) -> Unit,
     onDismissUpdate: () -> Unit,
 ) {
+    val context = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(state.result, state.failed, state.manual) {
+        if (!state.manual) return@LaunchedEffect
+        when {
+            state.result == UpdateResult.UpToDate -> {
+                Toast.makeText(context, R.string.version_up_to_date, Toast.LENGTH_SHORT).show()
+                onDismissUpdate()
+            }
+            state.failed -> {
+                Toast.makeText(context, R.string.version_check_failed, Toast.LENGTH_SHORT).show()
+                onDismissUpdate()
+            }
+            state.result == UpdateResult.Unavailable -> {
+                Toast.makeText(context, R.string.version_unavailable, Toast.LENGTH_SHORT).show()
+                onDismissUpdate()
+            }
+        }
+    }
     SettingsPage(R.string.version_updates, onBack) {
         SettingsSection(stringResource(R.string.version_current)) {
             Surface(
@@ -353,12 +434,7 @@ fun VersionScreen(
             SettingsActionRow(
                 leadingIcon = Icons.Filled.SystemUpdate,
                 title = stringResource(if (state.checking) R.string.version_checking else R.string.version_check),
-                subtitle = stringResource(when {
-                    state.failed -> R.string.version_check_failed
-                    state.result == UpdateResult.UpToDate -> R.string.version_up_to_date
-                    state.result == UpdateResult.Unavailable -> R.string.version_unavailable
-                    else -> R.string.version_check_source
-                }),
+                subtitle = stringResource(R.string.version_check_source),
                 enabled = !state.checking,
                 onClick = onCheck,
             )
@@ -375,21 +451,82 @@ fun VersionScreen(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun UpdateDialog(update: UpdateResult.Available, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.version_available, update.version)) },
-        confirmButton = {
-            TextButton(onClick = {
-                context.openInBrowser(update.releaseUrl)
-                onDismiss()
-            }) { Text(stringResource(R.string.version_open_release)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val notesHeight = (maxHeight * 0.38f).coerceIn(96.dp, 320.dp)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Icon(Icons.Filled.SystemUpdate, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.version_available, update.version),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Text(
+                        stringResource(R.string.version_current_label, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
+                    Text(
+                        stringResource(R.string.version_stable),
+                        Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+            Surface(
+                Modifier.fillMaxWidth().heightIn(min = 96.dp, max = notesHeight),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.version_notes), style = MaterialTheme.typography.titleMedium)
+                    Text(update.releaseNotes.ifBlank { stringResource(R.string.version_no_notes) }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(
+                    onClick = { scope.launch { sheetState.hide(); onDismiss() } },
+                    modifier = Modifier.widthIn(min = 88.dp),
+                ) {
+                    Text(stringResource(R.string.version_ignore))
+                }
+                androidx.compose.material3.Button(
+                    onClick = {
+                        scope.launch {
+                            sheetState.hide()
+                            onDismiss()
+                            context.openInBrowser(update.releaseUrl)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.version_open_release)) }
+            }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -607,6 +744,7 @@ private fun SettingsRowContent(
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     ListItem(
         modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
         colors = ListItemDefaults.colors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             headlineColor = if (enabled) color else color.copy(alpha = 0.5f),

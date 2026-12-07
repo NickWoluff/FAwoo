@@ -1,12 +1,16 @@
 package com.nickwoluff.fawoo.ui.components
 
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,13 +54,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -67,7 +75,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.nickwoluff.fawoo.R
+import com.nickwoluff.fawoo.data.model.AppError
 import com.nickwoluff.fawoo.data.model.ContentRating
 import com.nickwoluff.fawoo.data.model.FilterChoice
 import com.nickwoluff.fawoo.data.model.FilterField
@@ -84,25 +94,38 @@ fun OptionsAction(onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OptionsDrawer(visible: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    val transition = remember { MutableTransitionState(false) }
+    val visibility = remember { MutableTransitionState(false) }
+    visibility.targetState = visible
+    val transition = rememberTransition(visibility, label = "配置抽屉")
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
-    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    LaunchedEffect(visible) { transition.targetState = visible }
-    if (visible || transition.currentState || !transition.isIdle) {
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val scrimAlpha by transition.animateFloat(transitionSpec = { effects }, label = "配置遮罩") {
+        if (it) 0.32f else 0f
+    }
+    if (visible || visibility.currentState || !visibility.isIdle) {
         Dialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Box(Modifier.fillMaxSize().clickable(
+            val view = LocalView.current
+            SideEffect {
+                (view.parent as? DialogWindowProvider)?.window
+                    ?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            }
+            val scrimColor = MaterialTheme.colorScheme.scrim
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = scrimAlpha }.background(scrimColor).clickable(
                     interactionSource = null,
                     indication = null,
+                    enabled = visible,
                     onClickLabel = stringResource(R.string.close),
                     onClick = onDismiss,
                 ))
-                AnimatedVisibility(
-                    visibleState = transition,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 8.dp),
+                transition.AnimatedVisibility(
+                    visible = { it },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 8.dp),
                     enter = expandVertically(animationSpec = spatial, expandFrom = Alignment.Top) + fadeIn(effects),
                     exit = shrinkVertically(animationSpec = spatial, shrinkTowards = Alignment.Top) + fadeOut(effects),
                 ) {
@@ -142,6 +165,9 @@ fun FeedOptionsContent(
     showTitles: Boolean,
     onShowTitles: (Boolean) -> Unit,
     catalog: Map<FilterField, FilterMenu>,
+    catalogError: AppError? = null,
+    onRetryCatalog: () -> Unit = {},
+    onVerifyCatalog: (String) -> Unit = {},
 ) {
     val keyword = rememberTextFieldState()
     val addKeyword = {
@@ -166,7 +192,18 @@ fun FeedOptionsContent(
                 },
                 label = { Text(stringResource(label)) },
                 shapes = FilterChipDefaults.shapes(),
-                border = null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = rating in value.ratings,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary,
+                    borderWidth = 1.dp,
+                    selectedBorderWidth = 0.dp,
+                ),
                 leadingIcon = if (rating in value.ratings) {
                     { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
                 } else null,
@@ -210,8 +247,18 @@ fun FeedOptionsContent(
             count = 4,
         ) { onChange(value.copy(gender = it)) }
     }
-    if (catalog.size < FilterField.entries.size) {
-        Text(stringResource(R.string.filter_partial_catalog), style = MaterialTheme.typography.bodySmall)
+    when (catalogError) {
+        is AppError.ChallengeRequired -> {
+            Text(stringResource(R.string.filter_catalog_verification), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { onVerifyCatalog(catalogError.url) }) {
+                Text(stringResource(R.string.filter_catalog_verify))
+            }
+        }
+        null -> Unit
+        else -> {
+            Text(stringResource(R.string.filter_catalog_unavailable), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = onRetryCatalog) { Text(stringResource(R.string.filter_catalog_retry)) }
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         ShowTitlesOption(showTitles, onShowTitles, index = 0, count = 2)

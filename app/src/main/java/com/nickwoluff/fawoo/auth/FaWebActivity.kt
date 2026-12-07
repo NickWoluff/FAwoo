@@ -33,7 +33,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -152,7 +151,6 @@ private fun FaWebScreen(
     var progress by remember { mutableIntStateOf(0) }
     var pageFailed by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(false) }
-    var verificationReady by remember { mutableStateOf(false) }
     val complete by rememberUpdatedState(onComplete)
     val back = {
         val view = webView
@@ -176,18 +174,6 @@ private fun FaWebScreen(
                     }
                 },
             )
-        },
-        bottomBar = {
-            if (!requireLogin && verificationReady) {
-                BottomAppBar {
-                    Button(
-                        onClick = { webView?.let { complete(null, null, it.settings.userAgentString) } },
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    ) {
-                        Text(stringResource(R.string.web_retry_native))
-                    }
-                }
-            }
         },
     ) { padding ->
         Box(
@@ -226,7 +212,6 @@ private fun FaWebScreen(
                                 navigation++
                                 progress = 0
                                 pageFailed = false
-                                verificationReady = false
                                 canGoBack = view.canGoBack()
                             }
 
@@ -295,7 +280,8 @@ private fun FaWebScreen(
                                         if (ready == "true" && generation == navigation &&
                                             view === webView && !pageFailed && !completed
                                         ) {
-                                            verificationReady = true
+                                            completed = true
+                                            complete(null, null, view.settings.userAgentString)
                                         }
                                     }
                                 }

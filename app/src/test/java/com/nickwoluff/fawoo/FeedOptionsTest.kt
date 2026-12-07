@@ -2,6 +2,7 @@ package com.nickwoluff.fawoo
 
 import com.google.common.truth.Truth.assertThat
 import com.nickwoluff.fawoo.data.model.ContentRating
+import com.nickwoluff.fawoo.data.model.FilterField
 import com.nickwoluff.fawoo.data.model.SubmissionCard
 import com.nickwoluff.fawoo.data.model.SubmissionKind
 import com.nickwoluff.fawoo.data.preferences.FeedOptions
@@ -40,5 +41,13 @@ class FeedOptionsTest {
         assertThat(option.allows(card)).isTrue()
         assertThat(option.allows(card.copy(gender = "Female"))).isFalse()
         assertThat(option.allows(card.copy(species = "Werewolf"))).isFalse()
+    }
+
+    @Test
+    fun keepsUnlabeledTilesAndTrustsServerAppliedFilters() {
+        val options = FeedOptions(type = "Anime", category = "Artwork (Digital)", species = "Wolf", gender = "Male")
+        assertThat(options.allows(item)).isTrue()
+        assertThat(options.allows(item.copy(gender = "Female"))).isFalse()
+        assertThat(options.allows(item.copy(gender = "Female"), setOf(FilterField.GENDER))).isTrue()
     }
 }

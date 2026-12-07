@@ -19,6 +19,7 @@ data class UpdateState(
     val checking: Boolean = false,
     val result: UpdateResult? = null,
     val failed: Boolean = false,
+    val manual: Boolean = false,
 )
 
 @HiltViewModel
@@ -45,15 +46,15 @@ class UpdateViewModel @Inject constructor(
 
     fun check(manual: Boolean = true) {
         if (_state.value.checking) return
-        _state.value = UpdateState(checking = true)
+        _state.value = UpdateState(checking = true, manual = manual)
         viewModelScope.launch {
             _state.value = try {
                 val result = updates.check()
-                UpdateState(result = result.takeIf { manual || it is UpdateResult.Available })
+                UpdateState(result = result.takeIf { manual || it is UpdateResult.Available }, manual = manual)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                UpdateState(failed = manual)
+                UpdateState(failed = manual, manual = manual)
             }
         }
     }

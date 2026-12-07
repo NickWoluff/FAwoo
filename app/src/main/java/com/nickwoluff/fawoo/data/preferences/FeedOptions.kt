@@ -50,13 +50,18 @@ data class FeedOptions(
             if (blocked.any { word -> item.tags.any { it.contains(word, ignoreCase = true) } }) return false
         }
         return fields.all { (field, filter) ->
+            if (field in serverFilters) return@all true
             val raw = when (field) {
-                FilterField.TYPE -> item.type.ifBlank { if (field in serverFilters) "" else kind }
+                FilterField.TYPE -> item.type.ifBlank { kind }
                 FilterField.CATEGORY -> item.category
                 FilterField.SPECIES -> item.species
                 FilterField.GENDER -> item.gender
             }
-            if (raw.isBlank() && field in serverFilters) return@all true
+            // 列表缩略图可能不包含筛选字段。仅排除明确不符合的作品。
+            if (raw.isBlank()) return@all true
+            if (field == FilterField.TYPE && item.type.isBlank() &&
+                normalizeType(filter).lowercase() !in setOf("art", "story", "music", "video")
+            ) return@all true
             val label = catalog[field]?.choices?.firstOrNull { it.value == raw }?.label ?: raw
             if (field == FilterField.TYPE) matchesType(filter, label)
             else matches(filter, label)

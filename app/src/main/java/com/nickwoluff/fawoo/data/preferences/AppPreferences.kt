@@ -32,6 +32,8 @@ data class ThemePreferences(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val accent: AccentColor = AccentColor.CLASSIC,
     val paletteStyle: PaletteStyle = PaletteStyle.TONAL_SPOT,
+    val showRatingBadges: Boolean = true,
+    val predictiveBackEnabled: Boolean = true,
 )
 
 @Singleton
@@ -54,6 +56,8 @@ class AppPreferences @Inject constructor(
         val language = stringPreferencesKey("language")
         val notificationsEnabled = booleanPreferencesKey("notifications_enabled")
         val autoCheckUpdates = booleanPreferencesKey("auto_check_updates")
+        val showRatingBadges = booleanPreferencesKey("show_rating_badges")
+        val predictiveBack = booleanPreferencesKey("predictive_back")
         val notificationWatermark = longPreferencesKey("notification_watermark")
         val notificationSeenIds = stringSetPreferencesKey("notification_seen_ids")
     }
@@ -65,6 +69,8 @@ class AppPreferences @Inject constructor(
             language = prefs[Keys.language].toEnumOrDefault(AppLanguage.SYSTEM),
             accent = prefs[Keys.accent].toEnumOrDefault(AccentColor.CLASSIC),
             paletteStyle = prefs[Keys.paletteStyle].toEnumOrDefault(PaletteStyle.TONAL_SPOT),
+            showRatingBadges = prefs[Keys.showRatingBadges] ?: true,
+            predictiveBackEnabled = prefs[Keys.predictiveBack] ?: true,
         )
     }
 
@@ -114,6 +120,14 @@ class AppPreferences @Inject constructor(
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         context.dataStore.edit { it[Keys.autoCheckUpdates] = enabled }
+    }
+
+    suspend fun setShowRatingBadges(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.showRatingBadges] = enabled }
+    }
+
+    suspend fun setPredictiveBackEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.predictiveBack] = enabled }
     }
 
     val notificationWatermark: Flow<Long> = context.dataStore.data.map {

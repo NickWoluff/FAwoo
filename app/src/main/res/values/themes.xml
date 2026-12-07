@@ -10,11 +10,11 @@
         <item name="android:colorAccent">@color/launcher_background</item>
     </style>
 
-    <style name="Theme.FAwoo.Starting" parent="Theme.FAwoo">
+    <style name="Theme.FAwoo.Main" parent="Theme.FAwoo">
+        <item name="android:windowDisablePreview">true</item>
         <item name="android:windowBackground">@color/splash_background</item>
         <item name="android:windowSplashScreenBackground">@color/splash_background</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
     </style>
 
     <style name="Theme.FAwoo.Web" parent="Theme.FAwoo">

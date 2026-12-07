@@ -14,13 +14,15 @@ import com.nickwoluff.fawoo.data.MediaDownloader
 import com.nickwoluff.fawoo.data.model.AppError
 import com.nickwoluff.fawoo.data.model.DetailUiState
 import com.nickwoluff.fawoo.data.model.FeedUiState
-import com.nickwoluff.fawoo.data.model.FilterField
-import com.nickwoluff.fawoo.data.model.FilterMenu
+import com.nickwoluff.fawoo.data.model.FilterCatalog
 import com.nickwoluff.fawoo.data.model.InboxUiState
 import com.nickwoluff.fawoo.data.model.JournalUiState
 import com.nickwoluff.fawoo.data.model.LoadState
 import com.nickwoluff.fawoo.data.model.ProfileTab
 import com.nickwoluff.fawoo.data.model.ProfileUiState
+import com.nickwoluff.fawoo.data.model.WatchDirection
+import com.nickwoluff.fawoo.data.model.WatchListUiState
+import com.nickwoluff.fawoo.data.model.WatchTab
 import com.nickwoluff.fawoo.data.model.RepoResult
 import com.nickwoluff.fawoo.data.model.SearchQuery
 import com.nickwoluff.fawoo.data.model.SessionState
@@ -75,19 +77,30 @@ class FawViewModel @Inject constructor(
     fun setFeedOptions(value: FeedOptions) = viewModelScope.launch {
         val previous = feedOptions.value
         preferences.setFeedOptions(value)
-        if (value.fields != previous.fields) lastSearch?.let { search(it, value) }
+        if (value.fields != previous.fields) {
+            homeJob?.cancel()
+            homeJob = null
+            loadHome(force = true, options = value)
+            lastSearch?.let { search(it, value) }
+        }
     }
 
     fun setSubmissionTitles(value: Boolean) = viewModelScope.launch { preferences.setSubmissionTitles(value) }
+    fun setShowRatingBadges(value: Boolean) = viewModelScope.launch { preferences.setShowRatingBadges(value) }
+    fun setPredictiveBackEnabled(value: Boolean) = viewModelScope.launch { preferences.setPredictiveBackEnabled(value) }
 
-    private val _filterCatalog = MutableStateFlow<Map<FilterField, FilterMenu>>(emptyMap())
+    private val _filterCatalog = MutableStateFlow(FilterCatalog())
     val filterCatalog = _filterCatalog.asStateFlow()
     private var filterCatalogJob: Job? = null
 
-    fun loadFilterCatalog() {
-        if (filterCatalogJob?.isActive == true) return
+    fun loadFilterCatalog(force: Boolean = false) {
+        if (filterCatalogJob?.isActive == true) {
+            if (!force) return
+            filterCatalogJob?.cancel()
+        }
         filterCatalogJob = viewModelScope.launch {
-            _filterCatalog.value = repository.filterCatalog()
+            _filterCatalog.value = _filterCatalog.value.copy(error = null)
+            _filterCatalog.value = repository.filterCatalog(force)
         }
     }
 
@@ -114,6 +127,12 @@ class FawViewModel @Inject constructor(
 
     private val _watch = MutableStateFlow(FeedUiState())
     val watch: StateFlow<FeedUiState> = _watch.asStateFlow()
+    private val _watchTab = MutableStateFlow(WatchTab.ACTIVITY)
+    val watchTab = _watchTab.asStateFlow()
+
+    fun selectWatchTab(tab: WatchTab) {
+        _watchTab.value = tab
+    }
 
     private val _inbox = MutableStateFlow(InboxUiState())
     val inbox: StateFlow<InboxUiState> = _inbox.asStateFlow()
@@ -133,6 +152,59 @@ class FawViewModel @Inject constructor(
     private val _selectedTab = MutableStateFlow(ProfileTab.ABOUT)
     val selectedTab: StateFlow<ProfileTab> = _selectedTab.asStateFlow()
 
+    private val _watchList = MutableStateFlow(WatchListUiState())
+    val watchList: StateFlow<WatchListUiState> = _watchList.asStateFlow()
+    suspend fun loadUserAvatar(username: String): String = repository.userAvatar(username)
+    private var watchListJob: Job? = null
+    private var watchListOwner: String? = null
+
+    fun loadWatchList(force: Boolean = false) {
+        if (!repository.hasSession()) {
+            _watchList.value = WatchListUiState(LoadState.Failed(AppError.SessionExpired))
+            return
+        }
+        if (watchListJob?.isActive == true) return
+        if (!force && watchListOwner == repository.currentUsername() &&
+            _watchList.value.loadState is LoadState.Ready
+        ) return
+        watchListJob = viewModelScope.launch {
+            _watchList.value = WatchListUiState(LoadState.Loading)
+            val username = repository.currentUsername() ?: repository.detectCurrentUsername()
+            watchListOwner = username
+            _watchList.value = when (val result = username?.let { repository.watchList(it, WatchDirection.FOLLOWING) }) {
+                null -> WatchListUiState(LoadState.Failed(AppError.SessionExpired))
+                is RepoResult.Success -> WatchListUiState(LoadState.Ready(result.value))
+                is RepoResult.Failure -> WatchListUiState(LoadState.Failed(result.error))
+            }
+        }
+    }
+
+    fun loadMoreWatchList() {
+        if (watchListJob?.isActive == true) return
+        val username = watchListOwner ?: return
+        val page = (_watchList.value.loadState as? LoadState.Ready)?.value ?: return
+        val next = page.nextUrl ?: return
+        watchListJob = viewModelScope.launch {
+            _watchList.value = _watchList.value.copy(loadingMore = true, pageError = null)
+            when (val result = repository.watchList(
+                username,
+                WatchDirection.FOLLOWING,
+                next,
+            )) {
+                is RepoResult.Success -> {
+                    val combined = (page.items + result.value.items).distinctBy { it.username.lowercase() }
+                    _watchList.value = WatchListUiState(
+                        LoadState.Ready(result.value.copy(items = combined, nextUrl = result.value.nextUrl?.takeUnless { it == next })),
+                    )
+                }
+                is RepoResult.Failure -> _watchList.value = _watchList.value.copy(
+                    loadingMore = false,
+                    pageError = result.error,
+                )
+            }
+        }
+    }
+
     private val _events = MutableSharedFlow<AppEvent>(extraBufferCapacity = 4)
     val events = _events.asSharedFlow()
 
@@ -144,13 +216,21 @@ class FawViewModel @Inject constructor(
     private var profileFeedJob: Job? = null
     private var lastSearch: SearchQuery? = null
 
-    fun loadHome(force: Boolean = false) {
+    fun loadHome(force: Boolean = false) = loadHome(force, feedOptions.value)
+
+    private fun loadHome(force: Boolean, options: FeedOptions) {
         if (homeJob?.isActive == true || (!force && _home.value.loadState !is LoadState.Idle)) return
         homeJob = viewModelScope.launch {
             val previous = _home.value.loadState as? LoadState.Ready
-            _home.value = FeedUiState(previous ?: LoadState.Loading, refreshing = previous != null)
-            _home.value = when (val result = repository.home()) {
-                is RepoResult.Success -> FeedUiState(LoadState.Ready(result.value))
+            _home.value = _home.value.copy(
+                loadState = previous ?: LoadState.Loading,
+                refreshing = previous != null,
+                loadingMore = false,
+            )
+            val (result, filters) = if (options.fields.isEmpty()) repository.home() to emptySet()
+            else repository.browse(SearchQuery(), options)
+            _home.value = when (result) {
+                is RepoResult.Success -> FeedUiState(LoadState.Ready(result.value), serverFilters = filters)
                 is RepoResult.Failure -> {
                     if (previous != null) _events.tryEmit(AppEvent.ActionFailed)
                     FeedUiState(previous ?: LoadState.Failed(result.error))
@@ -427,11 +507,30 @@ class FawViewModel @Inject constructor(
     fun toggleFavorite() {
         val detail = (_detail.value.loadState as? LoadState.Ready)?.value ?: return
         if (_detail.value.actionInProgress || (detail.favoriteUrl.isBlank() && detail.favoriteForm == null)) return
+        val nextFavorite = !detail.isFavorite
+        _detail.value = _detail.value.copy(
+            loadState = LoadState.Ready(detail.copy(isFavorite = nextFavorite)),
+            actionInProgress = true,
+        )
         viewModelScope.launch {
-            _detail.value = _detail.value.copy(actionInProgress = true)
             val success = repository.toggleFavorite(detail) is RepoResult.Success
-            if (success) openSubmission(detail.id) else {
-                _detail.value = _detail.value.copy(actionInProgress = false)
+            if (success) {
+                val fresh = (repository.submission(detail.id) as? RepoResult.Success)?.value
+                    ?.takeIf { it.isFavorite == nextFavorite }
+                val current = (_detail.value.loadState as? LoadState.Ready)?.value
+                if (current?.id == detail.id) _detail.value = _detail.value.copy(
+                    loadState = LoadState.Ready(current.copy(
+                        favoriteCount = fresh?.favoriteCount ?: current.favoriteCount,
+                        favoriteUrl = fresh?.favoriteUrl.orEmpty(),
+                        favoriteForm = fresh?.favoriteForm,
+                    )),
+                    actionInProgress = false,
+                )
+            } else {
+                _detail.value = _detail.value.copy(
+                    loadState = LoadState.Ready(detail),
+                    actionInProgress = false,
+                )
                 _events.emit(AppEvent.ActionFailed)
             }
         }
@@ -446,9 +545,9 @@ class FawViewModel @Inject constructor(
         if (profile.watchUrl.isBlank() || watchAction?.isActive == true) return
         watchAction = viewModelScope.launch {
             if (repository.toggleWatch(profile.watchUrl) is RepoResult.Success) {
-                when (val updated = repository.directory(profile.username)) {
+                when (val updated = repository.user(profile.username)) {
                     is RepoResult.Success -> {
-                        _profile.value = _profile.value.copy(loadState = LoadState.Ready(updated.value))
+                        _profile.value = _profile.value.copy(loadState = LoadState.Ready(page.copy(profile = updated.value)))
                     }
                     is RepoResult.Failure -> {
                         val changed = profile.copy(isWatched = !profile.isWatched, watchUrl = "")
@@ -468,8 +567,16 @@ class FawViewModel @Inject constructor(
         viewModelScope.launch {
             _detail.value = _detail.value.copy(actionInProgress = true)
             if (repository.postComment(detail.commentAction, detail.commentFields, text) is RepoResult.Success) {
+                val fresh = (repository.submission(detail.id) as? RepoResult.Success)?.value
+                _detail.value = _detail.value.copy(
+                    loadState = LoadState.Ready(detail.copy(
+                        comments = fresh?.comments ?: detail.comments,
+                        commentCount = fresh?.commentCount ?: detail.commentCount,
+                        commentFields = fresh?.commentFields ?: detail.commentFields,
+                    )),
+                    actionInProgress = false,
+                )
                 _events.emit(AppEvent.CommentPosted)
-                openSubmission(detail.id)
             } else {
                 _detail.value = _detail.value.copy(actionInProgress = false)
                 _events.emit(AppEvent.ActionFailed)
@@ -520,6 +627,10 @@ class FawViewModel @Inject constructor(
             coil.Coil.imageLoader(context).memoryCache?.clear()
             coil.Coil.imageLoader(context).diskCache?.clear()
         }
+    }
+
+    suspend fun cacheSizeBytes(): Long = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        repository.cacheSizeBytes() + (coil.Coil.imageLoader(context).diskCache?.size ?: 0L)
     }
 
     fun loginCompleted(username: String?) {
@@ -579,12 +690,17 @@ class FawViewModel @Inject constructor(
         favoritesOwner = null
         watchJob?.cancel()
         watchJob = null
+        watchListJob?.cancel()
+        watchListJob = null
+        watchListOwner = null
+        _watchList.value = WatchListUiState()
         inboxJob?.cancel()
         inboxJob = null
         _selectedTab.value = ProfileTab.ABOUT
         _home.value = FeedUiState()
         _browse.value = FeedUiState()
         _watch.value = FeedUiState()
+        _watchTab.value = WatchTab.ACTIVITY
         _inbox.value = InboxUiState()
         _profile.value = ProfileUiState()
         _profileFeed.value = FeedUiState()

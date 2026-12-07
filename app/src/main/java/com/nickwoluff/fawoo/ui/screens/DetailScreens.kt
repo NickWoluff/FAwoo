@@ -29,8 +29,11 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.draw.clip
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -57,6 +60,8 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +75,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.ui.components.FilledActionIconButton
 import com.nickwoluff.fawoo.data.model.CommentItem
@@ -86,6 +93,34 @@ import com.nickwoluff.fawoo.ui.components.ErrorPane
 import com.nickwoluff.fawoo.ui.components.LoadingPane
 import com.nickwoluff.fawoo.ui.components.RatingBadge
 import com.nickwoluff.fawoo.ui.components.RichHtmlText
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SubmissionImage(url: String, title: String) {
+    var attempt by remember(url) { mutableIntStateOf(0) }
+    val motion = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntSize>()
+    Box(Modifier.fillMaxWidth().animateContentSize(motion)) {
+        key(attempt) {
+            SubcomposeAsyncImage(
+                model = url,
+                contentDescription = title,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp),
+                contentScale = ContentScale.Fit,
+                loading = {
+                    Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+                        LoadingIndicator()
+                    }
+                },
+                success = { SubcomposeAsyncImageContent() },
+                error = {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.retry_image)) }
+                    }
+                },
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,14 +183,7 @@ fun SubmissionScreen(
                     item {
                         when {
                             detail.kind == SubmissionKind.IMAGE && detail.mediaUrl.isNotBlank() -> {
-                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    AsyncImage(
-                                        model = detail.mediaUrl,
-                                        contentDescription = detail.title,
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp),
-                                        contentScale = ContentScale.Fit,
-                                    )
-                                }
+                                SubmissionImage(detail.mediaUrl, detail.title)
                             }
                             detail.kind == SubmissionKind.TEXT && detail.mediaHtml.isNotBlank() -> {
                                 RichHtmlText(detail.mediaHtml, Modifier.padding(16.dp))
@@ -214,9 +242,9 @@ fun SubmissionScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (detail.isFavorite) {
-                                            Icons.Filled.Favorite
+                                            Icons.Filled.Star
                                         } else {
-                                            Icons.Filled.FavoriteBorder
+                                            Icons.Filled.StarBorder
                                         },
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),

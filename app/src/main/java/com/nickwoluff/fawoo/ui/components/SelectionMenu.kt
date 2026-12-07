@@ -85,7 +85,8 @@ internal fun SelectionMenu(
             DropdownMenuPopup(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                modifier = Modifier.widthIn(max = 320.dp).heightIn(max = 320.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
+                    .widthIn(max = 320.dp).heightIn(max = 320.dp),
             ) {
                 Column(
                     modifier = Modifier.verticalScroll(scrollState),

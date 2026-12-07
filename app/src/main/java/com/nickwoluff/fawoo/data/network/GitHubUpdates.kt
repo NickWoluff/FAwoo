@@ -15,7 +15,7 @@ import javax.inject.Singleton
 sealed interface UpdateResult {
     data object UpToDate : UpdateResult
     data object Unavailable : UpdateResult
-    data class Available(val version: String, val releaseUrl: String) : UpdateResult
+    data class Available(val version: String, val releaseUrl: String, val releaseNotes: String = "") : UpdateResult
 }
 
 @Singleton
@@ -46,6 +46,7 @@ class GitHubUpdates internal constructor(
                     UpdateResult.Available(
                         release.tag.removePrefix("v"),
                         "https://github.com/$REPOSITORY/releases/tag/${release.tag}",
+                        release.body.orEmpty(),
                     )
                 } else {
                     UpdateResult.UpToDate
@@ -60,7 +61,7 @@ class GitHubUpdates internal constructor(
     }
 
     @Serializable
-    private data class Release(@SerialName("tag_name") val tag: String)
+    private data class Release(@SerialName("tag_name") val tag: String, val body: String? = null)
 
     private companion object {
         const val REPOSITORY = "NickWoluff/FAwoo"

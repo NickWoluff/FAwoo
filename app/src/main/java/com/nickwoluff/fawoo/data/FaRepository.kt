@@ -17,11 +17,14 @@ import com.nickwoluff.fawoo.data.model.SearchFilterForm
 import com.nickwoluff.fawoo.data.preferences.FeedOptions
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.nickwoluff.fawoo.data.model.FilterField
+import com.nickwoluff.fawoo.data.model.FilterCatalog
 import com.nickwoluff.fawoo.data.model.FilterMenu
 import com.nickwoluff.fawoo.data.model.FormField
 import com.nickwoluff.fawoo.data.model.SubmissionCard
 import com.nickwoluff.fawoo.data.model.SubmissionDetail
 import com.nickwoluff.fawoo.data.model.UserProfile
+import com.nickwoluff.fawoo.data.model.WatchDirection
+import com.nickwoluff.fawoo.data.model.WatchUser
 import com.nickwoluff.fawoo.data.network.CookieStore
 import com.nickwoluff.fawoo.data.network.FaHttpClient
 import com.nickwoluff.fawoo.data.network.FaHttpResponse
@@ -51,22 +54,46 @@ class FaRepository @Inject constructor(
 
     fun logout() = cookieStore.clear()
 
-    suspend fun filterCatalog(): Map<FilterField, FilterMenu> {
-        val url = "/browse/"
-        val key = "browse-filter-catalog"
-        val cached = cache.get(key)
-        if (cached != null && System.currentTimeMillis() - cached.updatedAt < FILTER_CATALOG_MAX_AGE_MS) {
-            return parser.parseFilterCatalog(cached.payload, http.absoluteUrl(url))
+    suspend fun filterCatalog(force: Boolean = false): FilterCatalog {
+        val sources = listOf("/browse/" to "browse-filter-catalog", "/search/" to "search-filter-catalog")
+        val cachedPages = sources.map { (_, key) -> cache.get(key) }
+        val now = System.currentTimeMillis()
+        val freshMenus = sources.zip(cachedPages).reversed().flatMap { (source, cached) ->
+            if (cached != null && now - cached.updatedAt < FILTER_CATALOG_MAX_AGE_MS) {
+                parser.parseFilterCatalog(cached.payload, http.absoluteUrl(source.first)).entries
+            } else emptySet()
+        }.associate { it.key to it.value }
+        if (!force && freshMenus.size == FilterField.entries.size) return FilterCatalog(freshMenus)
+
+        val menus = mutableMapOf<FilterField, FilterMenu>()
+        var error: AppError? = null
+        for ((path, key) in sources) {
+            when (val response = fetchParsed(path, key) { html, url ->
+                parser.parseFilterCatalog(html, url).ifEmpty {
+                    throw ParserDriftException("No readable filter controls")
+                }
+            }) {
+                is RepoResult.Success -> response.value.forEach { (field, menu) -> menus.putIfAbsent(field, menu) }
+                is RepoResult.Failure -> {
+                    if (error == null || response.error is AppError.ChallengeRequired) error = response.error
+                    // 两个表单使用同一站点会话。已知受阻时保留缓存，不再请求另一张验证页。
+                    if (response.error is AppError.ChallengeRequired || response.error == AppError.Offline) break
+                }
+            }
+            if (menus.size == FilterField.entries.size) return FilterCatalog(menus)
         }
-        val response = (safeGet(url) as? RepoResult.Success)?.value
-        if (response != null && response.statusCode in 200..299 && !response.isCloudflareChallenge) {
-            val catalog = parser.parseFilterCatalog(response.body, response.finalUrl)
-            if (catalog.isNotEmpty()) {
-                cache.put(CachedPageEntity(key, response.body, System.currentTimeMillis()))
-                return catalog
+        sources.zip(cachedPages).forEach { (source, cached) ->
+            if (cached != null) {
+                parser.parseFilterCatalog(cached.payload, http.absoluteUrl(source.first)).forEach { (field, menu) ->
+                    menus.putIfAbsent(field, menu)
+                }
             }
         }
-        return cached?.let { parser.parseFilterCatalog(it.payload, http.absoluteUrl(url)) }.orEmpty()
+        return FilterCatalog(
+            menus,
+            if (menus.size == FilterField.entries.size) null
+            else error ?: AppError.ParserChanged(http.absoluteUrl("/browse/")),
+        )
     }
 
     suspend fun home(): RepoResult<Paged<SubmissionCard>> =
@@ -76,7 +103,7 @@ class FaRepository @Inject constructor(
         query: SearchQuery,
         options: FeedOptions,
     ): Pair<RepoResult<Paged<SubmissionCard>>, Set<FilterField>> {
-        val form = if (options.fields.isNotEmpty()) searchFilterForm() else null
+        val form = if (options.fields.isEmpty()) null else filterForm(search = query.text.isNotBlank())
         val selections = options.fields.mapNotNull { (field, selected) ->
             val (name, choices) = form?.controls?.get(field) ?: return@mapNotNull null
             val choice = choices.firstOrNull { option ->
@@ -88,9 +115,15 @@ class FaRepository @Inject constructor(
         }.toMap()
         val path = when {
             form != null && selections.isNotEmpty() -> form.action.toHttpUrl().newBuilder()
-                .setQueryParameter("q", query.text)
-                .setQueryParameter("order-by", "recent")
-                .apply { selections.values.forEach { setQueryParameter(it.name, it.value) } }
+                .apply {
+                    form.defaults.forEach { setQueryParameter(it.name, it.value) }
+                    if (query.text.isNotBlank()) {
+                        setQueryParameter("q", query.text)
+                        setQueryParameter("order-by", "date")
+                        setQueryParameter("order-direction", "desc")
+                    }
+                    selections.values.forEach { setQueryParameter(it.name, it.value) }
+                }
                 .build().toString()
             query.text.isNotBlank() -> buildSearchUrl(query)
             else -> "/browse/"
@@ -99,10 +132,20 @@ class FaRepository @Inject constructor(
         return result to selections.keys
     }
 
-    private suspend fun searchFilterForm(): SearchFilterForm? =
-        (fetchParsed("/search/", "search-filter-form") { html, url ->
-            parser.parseSearchFilterForm(html, url) ?: throw ParserDriftException("Search filters missing")
-        } as? RepoResult.Success)?.value
+    private suspend fun filterForm(search: Boolean): SearchFilterForm? {
+        val path = if (search) "/search/" else "/browse/"
+        val key = if (search) "search-filter-catalog" else "browse-filter-catalog"
+        val parse = if (search) parser::parseSearchFilterForm else parser::parseBrowseFilterForm
+        val cached = cache.get(key)
+        if (cached != null && System.currentTimeMillis() - cached.updatedAt < FILTER_CATALOG_MAX_AGE_MS) {
+            parse(cached.payload, http.absoluteUrl(path))?.let { return it }
+        }
+        val result = fetchParsed(path, key) { html, url ->
+            parse(html, url) ?: throw ParserDriftException("Filter form missing")
+        }
+        return (result as? RepoResult.Success)?.value
+            ?: cached?.let { parse(it.payload, http.absoluteUrl(path)) }
+    }
 
     suspend fun nextPage(url: String): RepoResult<Paged<SubmissionCard>> =
         fetchParsed(url, "page:${url.hashCode()}") { html, finalUrl -> parser.parseFeed(html, finalUrl) }
@@ -113,30 +156,69 @@ class FaRepository @Inject constructor(
         }
 
     suspend fun submission(id: String): RepoResult<SubmissionDetail> =
-        fetchParsed("/view/$id/", "submission:$id") { html, url ->
+        fetchParsed("/view/$id/", "submission:$id", onFresh = { detail ->
+            storeAvatar(detail.authorUsername, detail.avatarUrl)
+        }) { html, url ->
             parser.parseSubmission(html, id, url)
         }
 
     suspend fun user(username: String): RepoResult<UserProfile> =
-        fetchParsed("/user/$username/", "user:$username") { html, url ->
+        fetchParsed("/user/$username/", "user:$username", onFresh = { profile ->
+            storeAvatar(profile.username, profile.avatarUrl)
+        }) { html, url ->
             parser.parseUser(html, username, url)
         }
 
-    suspend fun directory(username: String): RepoResult<DirectoryPage> =
-        fetchParsed("/user/$username/", "user:$username") { html, url ->
+    suspend fun userAvatar(username: String): String {
+        val key = avatarKey(username)
+        cache.get(key)?.let { return it.payload }
+        val url = http.absoluteUrl("/user/$username/")
+        val cached = cache.get("user:$username")?.let { page ->
+            runCatching { parser.parseUser(page.payload, username, url) }.getOrNull()
+        }
+        val profile = cached ?: (fetchParsed("/user/$username/", "user:$username") { html, fetchedUrl ->
+            parser.parseUser(html, username, fetchedUrl)
+        } as? RepoResult.Success)?.value ?: return ""
+        cache.putIfAbsent(CachedPageEntity(key, profile.avatarUrl, System.currentTimeMillis()))
+        return cache.get(key)?.payload.orEmpty()
+    }
+
+    private fun avatarKey(username: String) = "avatar:${username.lowercase()}"
+
+    private suspend fun storeAvatar(username: String, url: String) {
+        if (username.isBlank() || url.isBlank()) return
+        val key = avatarKey(username)
+        if (cache.get(key)?.payload != url) cache.put(CachedPageEntity(key, url, System.currentTimeMillis()))
+    }
+
+    suspend fun watchList(username: String, direction: WatchDirection, pageUrl: String? = null): RepoResult<Paged<WatchUser>> {
+        val path = pageUrl ?: "/watchlist/${direction.path}/$username/"
+        return fetchParsed(path, "watchlist:$username:${direction.path}:$path") { html, url ->
+            parser.parseWatchList(html, url)
+        }
+    }
+
+    suspend fun directory(username: String): RepoResult<DirectoryPage> {
+        val result = fetchParsed("/user/$username/", "user:$username", onFresh = { page ->
+            storeAvatar(page.profile.username, page.profile.avatarUrl)
+        }) { html, url ->
             val profile = parser.parseUser(html, username, url)
             if (hasSession() && profile.username.equals(currentUsername(), ignoreCase = true)) {
                 if (profile.displayName.isNotBlank()) cookieStore.setCurrentDisplayName(profile.displayName)
                 if (profile.avatarUrl.isNotBlank()) cookieStore.setCurrentAvatarUrl(profile.avatarUrl)
             }
             val preview = parser.parseProfilePreview(html, url)
-            DirectoryPage(profile, preview)
-        }.let { result ->
-            val page = (result as? RepoResult.Success)?.value ?: return@let result
-            if (page.submissions.items.isNotEmpty() || page.profile.submissions == "0") return@let result
-            val ownGallery = (gallery(username) as? RepoResult.Success)?.value ?: return@let result
-            RepoResult.Success(page.copy(submissions = Paged(ownGallery.items.take(12))))
+            DirectoryPage(
+                profile, preview,
+                recentFollowers = parser.parseRecentWatchUsers(html, url, followers = true),
+                recentlyWatched = parser.parseRecentWatchUsers(html, url, followers = false),
+            )
         }
+        val page = (result as? RepoResult.Success)?.value ?: return result
+        if (page.submissions.items.isNotEmpty() || page.profile.submissions == "0") return result
+        val ownGallery = (gallery(username) as? RepoResult.Success)?.value ?: return result
+        return RepoResult.Success(page.copy(submissions = Paged(ownGallery.items.take(12))))
+    }
 
     suspend fun gallery(
         username: String,
@@ -237,6 +319,7 @@ class FaRepository @Inject constructor(
     }
 
     suspend fun clearCache() = cache.clear()
+    suspend fun cacheSizeBytes() = cache.sizeBytes()
 
     private suspend fun mutate(pathOrUrl: String): RepoResult<Unit> {
         if (!hasSession()) return RepoResult.Failure(AppError.SessionExpired)
@@ -261,6 +344,7 @@ class FaRepository @Inject constructor(
         pathOrUrl: String,
         cacheKey: String,
         requireSession: Boolean = false,
+        onFresh: suspend (T) -> Unit = {},
         parse: (String, String) -> T,
     ): RepoResult<T> {
         if (requireSession && !hasSession()) return RepoResult.Failure(AppError.SessionExpired)
@@ -296,6 +380,7 @@ class FaRepository @Inject constructor(
         return try {
             val parsed = parse(response.body, response.finalUrl)
             cache.put(CachedPageEntity(cacheKey, response.body, System.currentTimeMillis()))
+            onFresh(parsed)
             RepoResult.Success(parsed)
         } catch (error: ParserDriftException) {
             RepoResult.Failure(AppError.ParserChanged(response.finalUrl))
@@ -335,7 +420,7 @@ class FaRepository @Inject constructor(
 
     private fun buildSearchUrl(query: SearchQuery): String {
         val encoded = URLEncoder.encode(query.text, "UTF-8")
-        return "/search/?q=$encoded&order-by=recent"
+        return "/search/?q=$encoded&order-by=date&order-direction=desc"
     }
 
     private companion object {

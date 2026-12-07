@@ -1,7 +1,16 @@
 package com.nickwoluff.fawoo.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,13 +29,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -42,14 +56,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.ui.components.FilledActionIconButton
 import com.nickwoluff.fawoo.data.model.FeedUiState
@@ -62,6 +77,7 @@ import com.nickwoluff.fawoo.data.model.ProfileUiState
 import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.data.model.SubmissionCard
 import com.nickwoluff.fawoo.data.model.UserProfile
+import com.nickwoluff.fawoo.data.model.WatchUser
 import com.nickwoluff.fawoo.ui.components.EmptyPane
 import com.nickwoluff.fawoo.ui.components.ErrorPane
 import com.nickwoluff.fawoo.ui.components.LoadingPane
@@ -72,6 +88,7 @@ import com.nickwoluff.fawoo.ui.components.RichHtmlText
 import com.nickwoluff.fawoo.ui.components.SubmissionMasonry
 import com.nickwoluff.fawoo.ui.components.AccountNames
 import com.nickwoluff.fawoo.ui.components.UserAvatar
+import com.nickwoluff.fawoo.ui.components.WatchUserAvatar
 import com.nickwoluff.fawoo.ui.components.ShowTitlesOption
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -180,6 +197,7 @@ private fun NotificationList(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     supportingContent = {
                         if (item.summary.isNotBlank()) {
                             Text(item.summary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -213,6 +231,7 @@ private fun NoteList(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     supportingContent = { Text(item.preview, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     trailingContent = {
                         Icon(Icons.Filled.OpenInBrowser, contentDescription = stringResource(R.string.action_open_web))
@@ -249,6 +268,8 @@ fun ProfileScreen(
     showTitles: Boolean,
     onShowTitles: (Boolean) -> Unit,
     onMessage: (String) -> Unit,
+    onProfile: (String) -> Unit = {},
+    loadAvatar: suspend (String) -> String = { "" },
 ) {
     var optionsOpen by rememberSaveable { mutableStateOf(false) }
     val signedIn = session is SessionState.LoggedIn
@@ -334,7 +355,9 @@ fun ProfileScreen(
                             showTitles = showTitles,
                             header = {
                                 Column {
-                                    ProfileOverview(load.value.profile, onOpenWeb)
+                                ProfileOverview(
+                                    load.value, onProfile, onOpenWeb, loadAvatar,
+                                )
                                     if (load.value.submissions.items.any { it.thumbnailUrl.isNotBlank() }) {
                                         Text(stringResource(R.string.recent_submissions), Modifier.padding(8.dp),
                                             style = MaterialTheme.typography.titleMedium)
@@ -353,7 +376,11 @@ fun ProfileScreen(
                         } else if (selectedTab == ProfileTab.JOURNALS) {
                             LazyColumn(contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(tabLoad.value.items.distinctBy { it.id }, key = { it.id }) { journal ->
-                                    Card(onClick = { onJournal(journal.id) }, modifier = Modifier.fillMaxWidth()) {
+                                    Card(
+                                        onClick = { onJournal(journal.id) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                    ) {
                                         Text(journal.title, Modifier.padding(16.dp))
                                     }
                                 }
@@ -386,38 +413,134 @@ private fun ProfileTab.labelResource(): Int = when (this) {
 }
 
 @Composable
-private fun ProfileOverview(profile: UserProfile, onOpenWeb: (String) -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (profile.bannerUrl.isNotBlank()) {
-                AsyncImage(profile.bannerUrl, null, Modifier.fillMaxWidth().height(104.dp), contentScale = ContentScale.Crop)
-            }
-            if (profile.title.isNotBlank()) Text(profile.title)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProfileStat(profile.views, R.string.stat_views)
-                ProfileStat(profile.submissions, R.string.stat_submissions)
-                ProfileStat(profile.favorites, R.string.favorites_tab)
-                ProfileStat(profile.watching, R.string.nav_watch)
-                ProfileStat(profile.watchedBy, R.string.stat_watchers)
-            }
-            if (profile.profileHtml.isNotBlank()) {
-                Text(stringResource(R.string.profile_overview), style = MaterialTheme.typography.titleMedium)
-                RichHtmlText(profile.profileHtml)
-            }
+private fun ProfileOverview(
+    page: com.nickwoluff.fawoo.data.model.DirectoryPage,
+    onProfile: (String) -> Unit,
+    onOpenWeb: (String) -> Unit,
+    loadAvatar: suspend (String) -> String,
+) {
+    val profile = page.profile
+    Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ProfileCard(stringResource(R.string.profile_overview)) {
+            if (profile.profileHtml.isNotBlank()) RichHtmlText(profile.profileHtml)
             if (profile.commissionStatus.isNotBlank()) {
                 Text(stringResource(R.string.commission_status), style = MaterialTheme.typography.labelLarge)
                 Text(profile.commissionStatus)
             }
+            if (profile.profileHtml.isBlank() && profile.commissionStatus.isBlank()) {
+                Text(
+                    stringResource(R.string.empty_feed),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        ProfileCard(stringResource(R.string.profile_stats)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ProfileStat(profile.views, R.string.stat_views)
+                ProfileStat(profile.submissions, R.string.stat_submissions)
+                ProfileStat(profile.favorites, R.string.stat_favorites)
+                ProfileStat(profile.commentsReceived, R.string.stat_comments_received)
+                ProfileStat(profile.commentsPosted, R.string.stat_comments_posted)
+                ProfileStat(profile.journals, R.string.stat_journals)
+            }
+        }
+        ProfileCard(stringResource(R.string.profile_personal_details)) {
+            if (profile.personalDetails.isEmpty() && profile.contacts.isEmpty()) {
+                Text(stringResource(R.string.empty_feed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            profile.personalDetails.forEach { detail ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(detail.label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(detail.value, Modifier.weight(1f))
+                }
+            }
             if (profile.contacts.isNotEmpty()) {
-                Text(stringResource(R.string.profile_contacts), style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     profile.contacts.forEach { link ->
-                        OutlinedButton(onClick = { onOpenWeb(link.url) }) { Text(link.label) }
+                        FilledTonalButton(
+                            onClick = { onOpenWeb(link.url) },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) {
+                            Text(link.label)
+                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Filled.OpenInBrowser, contentDescription = null, Modifier.size(18.dp))
+                        }
                     }
+                }
+            }
+        }
+        ExpandableUserCard(
+            stringResource(R.string.profile_recent_followers), page.recentFollowers, onProfile, loadAvatar,
+        )
+        ExpandableUserCard(
+            stringResource(R.string.profile_recently_viewed), page.recentlyWatched, onProfile, loadAvatar,
+        )
+    }
+}
+
+@Composable
+private fun ProfileCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content(this)
+        }
+    }
+}
+
+@Composable
+private fun ExpandableUserCard(
+    title: String,
+    users: List<WatchUser>,
+    onProfile: (String) -> Unit,
+    loadAvatar: suspend (String) -> String,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val transition = updateTransition(expanded, label = "用户列表展开")
+    val arrowRotation by transition.animateFloat(label = "箭头旋转") { isExpanded ->
+        if (isExpanded) 180f else 0f
+    }
+    val actionLabel = stringResource(if (expanded) R.string.profile_show_less else R.string.profile_show_more)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        ListItem(
+            trailingContent = {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, Modifier.rotate(arrowRotation))
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable(role = Role.Button, onClickLabel = actionLabel) { expanded = !expanded },
+        ) { Text(title) }
+        transition.AnimatedVisibility(
+            visible = { it },
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            Column {
+                if (users.isEmpty()) {
+                    Text(
+                        stringResource(R.string.empty_feed),
+                        Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                users.forEach { user ->
+                    ListItem(
+                        leadingContent = { WatchUserAvatar(user, 40.dp, loadAvatar) },
+                        supportingContent = { Text("@${user.username}") },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { onProfile(user.username) },
+                    ) { Text(user.displayName) }
                 }
             }
         }
@@ -458,7 +581,15 @@ private fun ProfileHeader(
                 FilledTonalButton(
                     onClick = if (signedIn) onToggleWatch else onLogin,
                     enabled = !signedIn || profile.watchUrl.isNotBlank(),
-                ) { Text(stringResource(if (profile.isWatched) R.string.action_unwatch else R.string.action_watch)) }
+                ) {
+                    Icon(
+                        if (profile.isWatched) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(if (profile.isWatched) R.string.action_unwatch else R.string.action_watch))
+                }
                 OutlinedButton(
                     onClick = { if (signedIn) onMessage(profile.messageUrl) else onLogin() },
                     enabled = !signedIn || profile.messageUrl.isNotBlank(),

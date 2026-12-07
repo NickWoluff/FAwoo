@@ -21,12 +21,14 @@ import com.nickwoluff.fawoo.data.model.SubmissionCard
 import com.nickwoluff.fawoo.data.model.SubmissionDetail
 import com.nickwoluff.fawoo.data.model.SubmissionKind
 import com.nickwoluff.fawoo.data.model.UserProfile
+import com.nickwoluff.fawoo.data.model.WatchUser
 import javax.inject.Inject
 import javax.inject.Singleton
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.safety.Safelist
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class ParserDriftException(message: String) : IllegalStateException(message)
 
@@ -39,12 +41,32 @@ class FaParser @Inject constructor() {
 
     fun parseSearchFilterForm(html: String, baseUrl: String): SearchFilterForm? {
         val document = Jsoup.parse(html, baseUrl)
-        val form = document.select("form:has(input[name=q])").firstOrNull {
+        val form = document.select("form:has([name=q])").firstOrNull {
             (it.attr("method").isBlank() || it.attr("method").equals("get", true)) &&
                 faPath(it.attr("action").ifBlank { baseUrl }, baseUrl)?.trimEnd('/') == "/search" &&
                 filterControls(it).isNotEmpty()
         } ?: return null
         return SearchFilterForm(absolute(form.attr("action").ifBlank { baseUrl }, baseUrl), filterControls(form))
+    }
+
+    fun parseBrowseFilterForm(html: String, baseUrl: String): SearchFilterForm? {
+        val form = Jsoup.parse(html, baseUrl).selectFirst("form:has(select[name=cat]):has(select[name=atype])")
+            ?: return null
+        val action = absolute(form.attr("action").ifBlank { baseUrl }, baseUrl)
+        if (faPath(action, baseUrl)?.trimEnd('/') != "/browse" ||
+            form.attr("method").let { it.isNotBlank() && !it.equals("get", true) }
+        ) return null
+        val defaults = form.select("select[name]:not([disabled])").mapNotNull { select ->
+            val options = select.select("option:not([disabled])")
+            val option = options.firstOrNull { ANY_FILTER.matches(it.text()) }
+                ?: options.firstOrNull { it.hasAttr("selected") } ?: options.firstOrNull()
+            option?.let { FormField(select.attr("name"), it.attr("value")) }
+        }
+        val submit = form.selectFirst("input[type=submit][name], button[type=submit][name]")
+        return SearchFilterForm(
+            action, filterControls(form),
+            defaults + FormField("page", "1") + listOfNotNull(submit?.let { FormField(it.attr("name"), it.attr("value")) }),
+        )
     }
 
     private fun filterControls(scope: Element): Map<FilterField, Pair<String, List<FilterChoice>>> =
@@ -124,6 +146,13 @@ class FaParser @Inject constructor() {
                     .mapNotNull { parseCard(it, baseUrl) }
             }.distinctBy { it.id }
         return Paged(cards.take(12))
+    }
+
+    fun parseRecentWatchUsers(html: String, baseUrl: String, followers: Boolean): List<WatchUser> {
+        val document = Jsoup.parse(html, baseUrl)
+        val section = if (followers) ".watched-by-block" else ".is-watching-block"
+        return document.select("$section a[href]").mapNotNull { watchUser(it, baseUrl) }
+            .distinctBy { it.username.lowercase() }
     }
 
     fun parseSubmission(html: String, id: String, baseUrl: String): SubmissionDetail {
@@ -298,19 +327,30 @@ class FaParser @Inject constructor() {
         val watch = document.select("a[href]").firstOrNull {
             faPath(it.attr("href"), baseUrl)?.matches(WATCH_PATH) == true
         }
-        val stats = readLabeledValues(document.select(
+        val classicStats = document.select(
+            ".userpage-section-right .table .table-row, .userpage-left-column .table .table-row",
+        )
+        val stats = readLabeledValues(classicStats + document.select(
             ".userpage-stats li, .user-stats li, .userpage-stats > div, .userpage-stats-container .stat, " +
                 ".userpage-stats-container > div, #user-stats li",
-        ))
+        )) + classicStats.flatMap { row -> parseProfileStatLines(row.text()) } +
+            document.select(".userpage-section-right .table, .userpage-left-column .table")
+                .flatMap { parseProfileStatLines(it.text()) }
+        val personalDetails = document.select("#userpage-contact-item .table-row:not(.profile-empty)").mapNotNull { row ->
+            val label = row.children().firstOrNull()?.text()?.trimEnd(':').orEmpty()
+            val value = row.text().removePrefix(row.children().firstOrNull()?.text().orEmpty()).trimStart(' ', ':')
+            if (label.isBlank() || value.isBlank() || PROFILE_SYSTEM_FIELD.containsMatchIn(label)) null
+            else SubmissionMetadata(label, value)
+        }
         val contacts = document.select(
-            ".userpage-contact a[href], #user-contacts a[href], .user-contacts a[href], .contacts a[href]",
+            ".userpage-contact a[href], #userpage-contact a[href], #user-contacts a[href], .user-contacts a[href], .contacts a[href]",
         ).mapNotNull {
             val url = absolute(it.attr("href"), baseUrl)
             val label = it.text().ifBlank { it.firstAttr("title", "aria-label").orEmpty() }
             if (url.isBlank() || label.isBlank()) null else ProfileLink(label, url)
         }.distinctBy { it.url }
         val explicitDate = document.selectFirst(".user-join-date, .userpage-registered")
-        val registration = header?.selectFirst(".user-title .popup_date, .user-title time")
+        val registration = header?.selectFirst(".user-title .popup_date, .user-title time, .userpage-user-title .popup_date")
             ?: explicitDate?.selectFirst(".popup_date, time") ?: explicitDate
             ?: header?.selectFirst("time[datetime]")
         val joinedAt = registration?.firstAttr("data-time", "data-timestamp")?.toLongOrNull()
@@ -327,15 +367,26 @@ class FaParser @Inject constructor() {
             )?.text().orEmpty().ifBlank { header?.ownText().orEmpty().ifBlank { routeUser } },
             avatarUrl = avatarUrl(avatar, baseUrl),
             bannerUrl = absolute(banner?.firstAttr("src", "data-src"), baseUrl),
-            title = document.selectFirst(".user-title, .userpage-user-title")?.let { node ->
-                node.clone().apply { select(".popup_date, time").remove() }.text().trim(' ', '|')
+            title = header?.selectFirst(".user-title, .userpage-user-title")?.let { node ->
+                // 官网同一行还包含注册日期和内部 ID。
+                node.clone().apply {
+                    select(".popup_date, time").remove()
+                    select("a[href*=/user/id:]").forEach { link ->
+                        link.parent()?.takeIf { it != this && it.text().contains("Unique ID", true) }?.remove()
+                        link.remove()
+                    }
+                }.text().substringBefore('|').replace(PROFILE_TITLE_SUFFIX, "").trim()
             }.orEmpty(),
             profileHtml = sanitize(profileBody?.html().orEmpty()),
             joinDate = registrationDate.orEmpty(),
             joinedAtEpochSeconds = joinedAt,
             views = metadataValue(stats, "Views", "Pageviews"),
             submissions = metadataValue(stats, "Submissions"),
-            favorites = metadataValue(stats, "Favorites", "Favourites"),
+            favorites = metadataValue(stats, "Favorites", "Favourites", "Favs"),
+            commentsReceived = metadataValue(stats, "Comments Earned", "Comments Received"),
+            commentsPosted = metadataValue(stats, "Comments Made", "Comments Given", "Comments Posted", "Comments Sent"),
+            journals = metadataValue(stats, "Journals"),
+            personalDetails = personalDetails,
             watching = metadataValue(stats, "Watching"),
             watchedBy = metadataValue(stats, "Watchers"),
             watchUrl = absolute(watch?.attr("href"), baseUrl),
@@ -346,6 +397,51 @@ class FaParser @Inject constructor() {
             messageUrl = absolute(message?.attr("href"), baseUrl),
         )
     }
+
+    fun parseWatchList(html: String, baseUrl: String): Paged<WatchUser> {
+        val path = faPath(baseUrl, BASE_URL) ?: throw ParserDriftException("Watch list route missing")
+        if (!WATCH_LIST_PATH.matches(path)) throw ParserDriftException("Watch list route missing")
+        val document = Jsoup.parse(html, baseUrl)
+        val rows = document.select(".watch-list-items")
+        val users = rows.mapNotNull { row ->
+            val matches = row.select("a[href]").mapNotNull { watchUser(it, baseUrl) }
+            val user = matches.firstOrNull() ?: return@mapNotNull null
+            user.copy(
+                displayName = matches.firstOrNull { !it.displayName.equals(it.username, true) }?.displayName ?: user.displayName,
+                avatarUrl = matches.firstOrNull { it.avatarUrl.isNotBlank() }?.avatarUrl.orEmpty(),
+            )
+        }.distinctBy { it.username.lowercase() }
+        val empty = document.selectFirst("main, #main-window")?.text().orEmpty()
+        if (users.isEmpty() && (rows.isNotEmpty() ||
+                (!EMPTY_WATCH_LIST.containsMatchIn(empty) && document.selectFirst(".watch-list") == null))
+        ) throw ParserDriftException("Watch list structure missing")
+        val nextForm = document.selectFirst(
+            "section .floatright form[method=get]:has(input[name=page][value]):not(:has([disabled]))",
+        )
+        val nextFormUrl = nextForm?.let { form ->
+            val action = absolute(form.attr("action").ifBlank { baseUrl }, baseUrl)
+            val page = form.selectFirst("input[name=page]")?.attr("value")?.toIntOrNull()
+            page?.takeIf { it > 0 }?.let { action.toHttpUrlOrNull()?.newBuilder()
+                ?.setQueryParameter("page", it.toString())?.fragment(null)?.build()?.toString() }
+        }
+        val next = (findNextUrl(document, baseUrl) ?: nextFormUrl)?.takeIf {
+            faPath(it, baseUrl)?.trimEnd('/') == path.trimEnd('/') && it != baseUrl
+        }
+        return Paged(users, next.takeIf { users.isNotEmpty() })
+    }
+
+    private fun watchUser(link: Element, baseUrl: String): WatchUser? {
+        val path = faPath(link.attr("href"), baseUrl).orEmpty()
+        val username = USER_PATH.matchEntire(path)?.groupValues?.get(1)?.takeIf(USER_NAME::matches) ?: return null
+        val name = link.selectFirst(".c-usernameBlock__displayName, .c-usernameBlockSimple__displayName, .display-name")
+            ?.text() ?: link.text()
+        return WatchUser(username, name.trimStart('~', ' ').ifBlank { username }, avatarUrl(link.selectFirst("img"), baseUrl))
+    }
+
+    private fun parseProfileStatLines(text: String): List<SubmissionMetadata> =
+        PROFILE_STAT.findAll(text).map {
+            SubmissionMetadata(it.groupValues[1].replace(" Cmts ", " ", ignoreCase = true), it.groupValues[2].trim())
+        }.toList()
 
     fun parseJournal(html: String, id: String, baseUrl: String): JournalDetail {
         val document = Jsoup.parse(html, baseUrl)
@@ -565,18 +661,27 @@ class FaParser @Inject constructor() {
 
         val form = document.select("form").firstOrNull { candidate ->
             (candidate.attr("method").isBlank() || candidate.attr("method").equals("get", true)) &&
-                candidate.select("button, input[type=submit]").any {
+                candidate.select("button:not([disabled]), input[type=submit]:not([disabled])").any {
                     it.text().contains("Next", true) || it.attr("value").contains("Next", true)
                 }
         } ?: return null
-        val action = absolute(form.attr("action").ifBlank { baseUrl }, baseUrl).substringBefore('#')
+        val action = absolute(form.attr("action").ifBlank { baseUrl }, baseUrl)
         if (faPath(action, baseUrl) == null) return null
-        val params = form.select("input[name]:not([disabled]):not([type=submit])").joinToString("&") {
-            java.net.URLEncoder.encode(it.attr("name"), "UTF-8") + "=" +
-                java.net.URLEncoder.encode(it.attr("value"), "UTF-8")
+        val currentUrl = baseUrl.toHttpUrlOrNull()
+        val url = action.toHttpUrlOrNull()?.newBuilder()?.fragment(null) ?: return null
+        if (faPath(action, baseUrl) == faPath(baseUrl, baseUrl)) {
+            // 浏览分页表单可能省略当前性别或搜索参数。
+            currentUrl?.queryParameterNames?.forEach { name ->
+                url.removeAllQueryParameters(name)
+                currentUrl.queryParameterValues(name).forEach { url.addQueryParameter(name, it) }
+            }
         }
-        if (params.isBlank()) return action
-        return if ('?' in action) "$action&$params" else "$action?$params"
+        val parameters = form.select("input[name]:not([disabled]):not([type=submit])").groupBy { it.attr("name") }
+        parameters.forEach { (name, values) ->
+            url.removeAllQueryParameters(name)
+            values.forEach { url.addQueryParameter(name, it.attr("value")) }
+        }
+        return url.build().toString().takeUnless { it == baseUrl }
     }
 
     private fun readLabeledValues(items: List<Element>): List<SubmissionMetadata> =
@@ -644,12 +749,12 @@ class FaParser @Inject constructor() {
 
     private companion object {
         val FILTER_FIELDS = mapOf(
-            FilterField.TYPE to setOf("atype", "type", "art-type"),
+            FilterField.TYPE to setOf("atype", "arttype", "type", "art-type"),
             FilterField.CATEGORY to setOf("cat", "category"),
             FilterField.SPECIES to setOf("species"),
             FilterField.GENDER to setOf("gender", "gender[]"),
         )
-        val ANY_FILTER = Regex("(?:all|any)(?: (?:categories|types|species|genders))?", RegexOption.IGNORE_CASE)
+        val ANY_FILTER = Regex("(?:all|any|unspecified\\s*/\\s*any)(?: (?:categories|types|species|genders))?", RegexOption.IGNORE_CASE)
         const val BASE_URL = "https://www.furaffinity.net/"
         const val GALLERY_CONTAINERS = "section.gallery, #gallery-gallery, #gallery-scraps, #gallery-favorites, " +
             ".gallery, #search-results, #gallery-browse, #gallery-frontpage-submissions, #gallery-frontpage-writing"
@@ -666,6 +771,14 @@ class FaParser @Inject constructor() {
         const val FAVORITES_SECTION = "[id*=favorite], [class*=favorites], [id*=favourites], [class*=favourites]"
         val STAT_NUMBER = Regex("[0-9][0-9,. ]*")
         val WATCH_PATH = Regex("/(?:watch|unwatch)/[^/]+/?")
+        val WATCH_LIST_PATH = Regex("/watchlist/(?:by|to)/[A-Za-z0-9_~.-]+/?")
+        val EMPTY_WATCH_LIST = Regex("\\b(?:no (?:users|watches|watchers|results)|not watch(?:ing|ed)|watchlist is empty)\\b", RegexOption.IGNORE_CASE)
+        val PROFILE_SYSTEM_FIELD = Regex("^(?:Registered|Unique ID)\\b", RegexOption.IGNORE_CASE)
+        val PROFILE_TITLE_SUFFIX = Regex("\\b(?:Registered|Unique ID)\\s*:.*", RegexOption.IGNORE_CASE)
+        val PROFILE_STAT = Regex(
+            "(Views|Pageviews|Submissions|Favou?rites|Favs|Comments (?:Cmts )?(?:Earned|Received|Made|Given|Posted|Sent)|Journals)\\s*:\\s*([0-9][0-9,. ]*)",
+            RegexOption.IGNORE_CASE,
+        )
         val FOLDER_PATH = Regex("/gallery/[^/]+/folder/[0-9]+(?:/[^/]+)?/?")
         val EMPTY_GALLERY = Regex(
             "(?:no|zero)\\s+(?:(?:new|recent|matching)\\s+)?(?:submissions?|results?|artworks?|favorites?|scraps?|items?)" +

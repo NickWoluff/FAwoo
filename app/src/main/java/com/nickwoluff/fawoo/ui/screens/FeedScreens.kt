@@ -1,6 +1,7 @@
 package com.nickwoluff.fawoo.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,15 +14,33 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SearchBar
-import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberSearchBarState
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nickwoluff.fawoo.R
@@ -31,15 +50,17 @@ import com.nickwoluff.fawoo.data.model.LoadState
 import com.nickwoluff.fawoo.data.model.SearchQuery
 import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.data.model.SubmissionCard
+import com.nickwoluff.fawoo.data.model.WatchListUiState
+import com.nickwoluff.fawoo.data.model.WatchTab
 import com.nickwoluff.fawoo.ui.components.EmptyPane
 import com.nickwoluff.fawoo.ui.components.ErrorPane
 import com.nickwoluff.fawoo.ui.components.LoadingPane
 import com.nickwoluff.fawoo.ui.components.LoginPrompt
 import com.nickwoluff.fawoo.ui.components.OptionsAction
-import com.nickwoluff.fawoo.ui.components.SubmissionGrid
 import com.nickwoluff.fawoo.ui.components.SubmissionMasonry
+import com.nickwoluff.fawoo.ui.components.WatchUserAvatar
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
     state: FeedUiState,
@@ -54,6 +75,7 @@ fun HomeScreen(
     showTitles: Boolean = false,
 ) {
     LaunchedEffect(Unit) { onLoad(false) }
+    val refreshState = rememberPullToRefreshState()
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -82,6 +104,14 @@ fun HomeScreen(
                 isRefreshing = state.refreshing,
                 onRefresh = { onLoad(true) },
                 modifier = modifier.fillMaxSize(),
+                state = refreshState,
+                indicator = {
+                    PullToRefreshDefaults.LoadingIndicator(
+                        state = refreshState,
+                        isRefreshing = state.refreshing,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                },
             ) {
                 val images = load.value.items.filter { it.thumbnailUrl.isNotBlank() }
                 if (images.isEmpty() && load.value.nextUrl == null) {
@@ -114,12 +144,21 @@ fun WatchScreen(
     onOpenWeb: (String) -> Unit,
     onSubmission: (SubmissionCard) -> Unit,
     showTitles: Boolean = true,
+    selectedTab: WatchTab = WatchTab.ACTIVITY,
+    onSelectTab: (WatchTab) -> Unit = {},
+    watchList: WatchListUiState = WatchListUiState(),
+    onLoadWatchList: (Boolean) -> Unit = {},
+    onLoadMoreWatchList: () -> Unit = {},
+    onProfile: (String) -> Unit = {},
+    loadAvatar: suspend (String) -> String = { "" },
 ) {
-    LaunchedEffect(session) { onLoad(false) }
+    LaunchedEffect(session, selectedTab) {
+        if (selectedTab == WatchTab.ACTIVITY) onLoad(false) else onLoadWatchList(false)
+    }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text(stringResource(R.string.watch_title)) },
+                title = { Text(stringResource(R.string.nav_watch)) },
                 actions = { OptionsAction(onOptions) },
                 navigationIcon = {
                     FilledActionIconButton(onClick = onOpenMenu) {
@@ -132,17 +171,90 @@ fun WatchScreen(
         if (session is SessionState.LoggedOut) {
             LoginPrompt(onLogin = onLogin, modifier = Modifier.padding(padding))
         } else {
-            FeedBody(
-                state = state,
-                modifier = Modifier.padding(padding),
-                onRetry = { onLoad(true) },
-                onLogin = onLogin,
-                onVerify = onVerify,
-                onOpenWeb = onOpenWeb,
-                onSubmission = onSubmission,
-                onLoadMore = onLoadMore,
-                showTitles = showTitles,
-            )
+            Column(Modifier.padding(padding)) {
+                PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+                    WatchTab.entries.forEach { tab ->
+                        Tab(
+                            selected = selectedTab == tab,
+                            onClick = { onSelectTab(tab) },
+                            text = {
+                                Text(stringResource(if (tab == WatchTab.ACTIVITY) R.string.watch_activity else R.string.watch_list))
+                            },
+                        )
+                    }
+                }
+                if (selectedTab == WatchTab.ACTIVITY) {
+                    FeedBody(
+                        state = state,
+                        modifier = Modifier.weight(1f),
+                        onRetry = { onLoad(true) },
+                        onLogin = onLogin,
+                        onVerify = onVerify,
+                        onOpenWeb = onOpenWeb,
+                        onSubmission = onSubmission,
+                        onLoadMore = onLoadMore,
+                        showTitles = showTitles,
+                    )
+                } else {
+                    WatchListBody(
+                        watchList, onLoadWatchList, onLoadMoreWatchList, onProfile,
+                        onLogin, onVerify, onOpenWeb,
+                        loadAvatar,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun WatchListBody(
+    state: WatchListUiState,
+    onRetry: (Boolean) -> Unit,
+    onLoadMore: () -> Unit,
+    onProfile: (String) -> Unit,
+    onLogin: () -> Unit,
+    onVerify: (String) -> Unit,
+    onOpenWeb: (String) -> Unit,
+    loadAvatar: suspend (String) -> String,
+) {
+    when (val load = state.loadState) {
+        LoadState.Idle, LoadState.Loading -> LoadingPane(Modifier.fillMaxSize())
+        is LoadState.Failed -> ErrorPane(
+            load.error, { onRetry(true) }, onLogin, onVerify, onOpenWeb, Modifier.fillMaxSize(),
+        )
+        is LoadState.Ready -> if (load.value.items.isEmpty()) {
+            EmptyPane(stringResource(R.string.empty_feed), Modifier.fillMaxSize())
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(12.dp)) {
+                items(load.value.items, key = { it.username }) { user ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        onClick = { onProfile(user.username) },
+                    ) {
+                        ListItem(
+                            leadingContent = { WatchUserAvatar(user, 44.dp, loadAvatar) },
+                            supportingContent = { Text("@${user.username}") },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        ) { Text(user.displayName) }
+                    }
+                }
+                if (load.value.nextUrl != null) item {
+                    val error = state.pageError
+                    when {
+                        state.loadingMore -> androidx.compose.foundation.layout.Box(
+                            Modifier.fillMaxWidth().padding(8.dp),
+                            contentAlignment = androidx.compose.ui.Alignment.Center,
+                        ) { androidx.compose.material3.LoadingIndicator() }
+                        error != null -> ErrorPane(error, onLoadMore, onLogin, onVerify, onOpenWeb)
+                        else -> androidx.compose.material3.TextButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.more))
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -162,8 +274,13 @@ fun BrowseScreen(
     showTitles: Boolean = true,
 ) {
     val textFieldState = rememberTextFieldState()
-    val searchBarState = rememberSearchBarState()
-    val submit = { onSearch(SearchQuery(textFieldState.text.toString())) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val submit = {
+        onSearch(SearchQuery(textFieldState.text.toString().trim()))
+        keyboard?.hide()
+        focusManager.clearFocus()
+    }
 
     Scaffold(
         topBar = {
@@ -184,24 +301,25 @@ fun BrowseScreen(
                 .padding(padding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SearchBar(
-                state = searchBarState,
-                inputField = {
-                    SearchBarDefaults.InputField(
-                        textFieldState = textFieldState,
-                        searchBarState = searchBarState,
-                        onSearch = { text ->
-                            onSearch(SearchQuery(text))
-                        },
-                        placeholder = { Text(stringResource(R.string.search_hint)) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            FilledActionIconButton(onClick = { submit() }) {
-                                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.nav_browse))
-                            }
-                        },
-                    )
+            TextField(
+                state = textFieldState,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                onKeyboardAction = { submit() },
+                placeholder = { Text(stringResource(R.string.search_hint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    Box(Modifier.padding(end = 4.dp)) {
+                        FilledActionIconButton(onClick = submit) {
+                            Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.nav_browse))
+                        }
+                    }
                 },
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
@@ -220,13 +338,12 @@ fun BrowseScreen(
                 is LoadState.Ready -> if (load.value.items.isEmpty() && load.value.nextUrl == null) {
                     EmptyPane(stringResource(R.string.empty_results))
                 } else {
-                    SubmissionGrid(
+                    SubmissionMasonry(
                         page = load.value,
                         onSubmissionClick = onSubmission,
                         onLoadMore = onLoadMore,
                         loadingMore = state.loadingMore,
                         showTitles = showTitles,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -279,7 +396,7 @@ fun FavoritesScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FeedBody(
     state: FeedUiState,
@@ -292,6 +409,7 @@ private fun FeedBody(
     showTitles: Boolean,
     onLoadMore: () -> Unit,
 ) {
+    val refreshState = rememberPullToRefreshState()
     when (val load = state.loadState) {
         LoadState.Idle, LoadState.Loading -> LoadingPane(modifier)
         is LoadState.Failed -> ErrorPane(
@@ -312,8 +430,16 @@ private fun FeedBody(
                 isRefreshing = state.refreshing,
                 onRefresh = onRetry,
                 modifier = modifier.fillMaxSize(),
+                state = refreshState,
+                indicator = {
+                    PullToRefreshDefaults.LoadingIndicator(
+                        state = refreshState,
+                        isRefreshing = state.refreshing,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                },
             ) {
-                SubmissionGrid(
+            SubmissionMasonry(
                     page = load.value,
                     onSubmissionClick = onSubmission,
                     onLoadMore = onLoadMore,

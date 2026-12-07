@@ -36,6 +36,8 @@ class SettingsActivity : ComponentActivity() {
                         onDynamicColor = model::setDynamicColor,
                         onAccent = model::setAccent,
                         onPaletteStyle = model::setPaletteStyle,
+                        onShowRatingBadges = model::setShowRatingBadges,
+                        onPredictiveBack = model::setPredictiveBackEnabled,
                     )
                     PAGE_ABOUT -> AboutScreen(onBack = ::finish, onOpenVersion = { openPage(PAGE_VERSION) })
                     PAGE_VERSION -> {
@@ -53,6 +55,7 @@ class SettingsActivity : ComponentActivity() {
                         onLanguage = model::setLanguage,
                         onNotifications = model::setNotificationsEnabled,
                         onClearCache = model::clearCache,
+                        readCacheSize = model::cacheSizeBytes,
                     )
                 }
             }

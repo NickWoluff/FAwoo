@@ -11,6 +11,7 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -29,6 +30,7 @@ import com.nickwoluff.fawoo.data.preferences.AccentColor
 import com.nickwoluff.fawoo.data.preferences.PaletteStyle
 import com.nickwoluff.fawoo.data.preferences.ThemeMode
 import com.nickwoluff.fawoo.data.preferences.ThemePreferences
+import com.nickwoluff.fawoo.ui.components.LocalShowRatingBadges
 
 internal val ClassicAccent = Color(0xFFFFA428)
 
@@ -37,7 +39,7 @@ internal fun classicColorScheme(dark: Boolean): ColorScheme {
     val background = if (dark) Color(0xFF141414) else Color.White
     val foreground = if (dark) Color.White else Color.Black
     val secondaryText = if (dark) Color(0xFFDADADA) else Color(0xFF333333)
-    val low = if (dark) Color(0xFF121212) else Color(0xFFF8F8F8)
+    val low = if (dark) Color.Black else Color(0xFFF6F3ED)
     val middle = if (dark) Color(0xFF1C1C1C) else Color(0xFFF0F0F0)
     val high = if (dark) Color(0xFF262626) else Color(0xFFE8E8E8)
     val highest = if (dark) Color(0xFF303030) else Color(0xFFDEDEDE)
@@ -68,7 +70,7 @@ internal fun classicColorScheme(dark: Boolean): ColorScheme {
         outlineVariant = if (dark) Color(0xFF424242) else Color(0xFFBEBEBE),
         surfaceBright = if (dark) highest else background,
         surfaceDim = if (dark) background else highest,
-        surfaceContainerLowest = if (dark) Color(0xFF0A0A0A) else Color.White,
+        surfaceContainerLowest = if (dark) Color.Black else Color(0xFFFAF7F1),
         surfaceContainerLow = low,
         surfaceContainer = middle,
         surfaceContainerHigh = high,
@@ -192,7 +194,7 @@ fun FawTheme(
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = MotionScheme.expressive(),
-        content = content,
+        content = { CompositionLocalProvider(LocalShowRatingBadges provides preferences.showRatingBadges, content = content) },
     )
 }
 

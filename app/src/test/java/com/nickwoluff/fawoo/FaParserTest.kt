@@ -202,6 +202,110 @@ class FaParserTest {
     }
 
     @Test
+    fun parsesClassicUserStatsAndFiltersSystemFields() {
+        val profile = parser.parseUser(
+            """
+              <userpage-nav-header>
+                <a class="c-usernameBlock__displayName" href="/user/artist/">Artist</a>
+                <span class="user-title">Illustrator | <span class="popup_date" title="Jan 1, 2024">joined</span> | <a href="/user/id:123/">Unique ID</a></span>
+              </userpage-nav-header>
+              <div class="userpage-profile"><p>About me</p></div>
+              <section class="userpage-left-column">
+                <div class="table">
+                  <div class="cell"><span class="highlight">Views:</span> 120<br>
+                    <span class="highlight">Submissions:</span> 15<br>
+                    <span class="highlight">Favs:</span> 42</div>
+                  <div class="cell">
+                    <span class="highlight"><span class="hideonmobile">Comments</span>
+                      <span class="hideondesktop">Cmts</span> Earned:</span> 8<br>
+                    <span class="highlight"><span class="hideonmobile">Comments</span>
+                      <span class="hideondesktop">Cmts</span> Made:</span> 11<br>
+                    <span class="highlight">Journals:</span> 3
+                  </div>
+                </div>
+              </section>
+              <div id="userpage-contact-item">
+                <div class="table-row"><div>Website</div>https://example.com</div>
+                <div class="table-row"><div>Registered</div>hidden</div>
+                <div class="table-row"><div>Unique ID</div>123</div>
+              </div>
+              <a href="/watchlist/to/artist/">Watchers 2</a>
+              <a href="/watchlist/by/artist/">Watching 4</a>
+              <meta property="og:url" content="https://www.furaffinity.net/user/artist/">
+            """.trimIndent(),
+            "artist",
+            "https://www.furaffinity.net/user/artist/",
+        )
+        assertThat(profile.views).isEqualTo("120")
+        assertThat(profile.submissions).isEqualTo("15")
+        assertThat(profile.favorites).isEqualTo("42")
+        assertThat(profile.commentsReceived).isEqualTo("8")
+        assertThat(profile.commentsPosted).isEqualTo("11")
+        assertThat(profile.journals).isEqualTo("3")
+        assertThat(profile.personalDetails.map { it.label }).containsExactly("Website")
+        assertThat(profile.title).isEqualTo("Illustrator")
+    }
+
+    @Test
+    fun parsesFollowingAndFollowerListsAndPreservesPagination() {
+        val users = parser.parseWatchList(
+            """
+              <section class="watch-list">
+                <div class="watch-list-items">
+                  <a href="/user/artist/"><img src="//a.furaffinity.net/artist.gif">Artist Display</a>
+                </div>
+                <div class="floatright"><form method="get" action="/watchlist/by/me/">
+                  <input name="page" value="2">
+                </form></div>
+              </section>
+            """.trimIndent(),
+            "https://www.furaffinity.net/watchlist/by/me/",
+        )
+        assertThat(users.items.single().username).isEqualTo("artist")
+        assertThat(users.items.single().displayName).isEqualTo("Artist Display")
+        assertThat(users.items.single().avatarUrl).isEqualTo("https://a.furaffinity.net/artist.gif")
+        assertThat(users.nextUrl).isEqualTo("https://www.furaffinity.net/watchlist/by/me/?page=2")
+
+        val empty = parser.parseWatchList(
+            """<main>No users to show</main><section class="watch-list"></section>""",
+            "https://www.furaffinity.net/watchlist/to/me/",
+        )
+        assertThat(empty.items).isEmpty()
+        assertThat(empty.nextUrl).isNull()
+    }
+
+    @Test
+    fun readsBrowseFormAndKeepsGenderWhenPaging() {
+        val form = requireNotNull(parser.parseBrowseFilterForm(
+            """
+              <form method="get">
+                <select name="cat"><option value="1">All</option><option value="2">Artwork (Digital)</option></select>
+                <select name="atype"><option value="1">All</option><option value="4">Anime</option></select>
+                <select name="species"><option value="1">Unspecified / Any</option><option value="14">Wolf</option></select>
+                <select name="gender"><option value="">Any</option><option value="male">Male</option></select>
+                <select name="perpage"><option value="48" selected>48</option></select>
+                <input type="submit" name="go" value="Apply">
+              </form>
+            """.trimIndent(),
+            "${base}browse/",
+        ))
+        assertThat(form.controls.getValue(FilterField.SPECIES).second.single().label).isEqualTo("Wolf")
+        assertThat(form.defaults.associate { it.name to it.value }).containsAtLeast(
+            "cat", "1", "gender", "", "perpage", "48", "go", "Apply",
+        )
+        val page = parser.parseFeed(
+            """
+              <section class="gallery"><figure id="sid-1"><a href="/view/1/"><img src="//t.furaffinity.net/1.jpg"></a></figure></section>
+              <form method="get"><input name="cat" value="2"><input name="page" value="2"><button type="submit">Next</button></form>
+            """.trimIndent(),
+            "${base}browse/?cat=2&gender=male&page=1",
+        )
+        assertThat(page.nextUrl).contains("gender=male")
+        assertThat(page.nextUrl).contains("page=2")
+        assertThat(page.nextUrl).doesNotContain("page=1")
+    }
+
+    @Test
     fun parsesLazyAccountAvatarAndIndexedGalleryTags() {
         val account = parser.parseAccount(
             """<a id="my-username" href="/user/creator/"><img data-src="//a.furaffinity.net/creator.gif"></a>""",

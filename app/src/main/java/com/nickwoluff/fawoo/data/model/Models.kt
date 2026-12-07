@@ -37,9 +37,15 @@ data class FilterChoice(val value: String, val label: String, val group: String 
 
 data class FilterMenu(val choices: List<FilterChoice>)
 
+data class FilterCatalog(
+    val menus: Map<FilterField, FilterMenu> = emptyMap(),
+    val error: AppError? = null,
+)
+
 data class SearchFilterForm(
     val action: String,
     val controls: Map<FilterField, Pair<String, List<FilterChoice>>>,
+    val defaults: List<FormField> = emptyList(),
 )
 
 @Serializable
@@ -123,7 +129,24 @@ data class UserProfile(
     val commissionStatus: String = "",
     val messageUrl: String = "",
     val joinedAtEpochSeconds: Long? = null,
+    val commentsReceived: String = "",
+    val commentsPosted: String = "",
+    val journals: String = "",
+    val personalDetails: List<SubmissionMetadata> = emptyList(),
 )
+
+@Serializable
+data class WatchUser(val username: String, val displayName: String, val avatarUrl: String)
+
+enum class WatchDirection(val path: String) { FOLLOWERS("to"), FOLLOWING("by") }
+
+data class WatchListUiState(
+    val loadState: LoadState<Paged<WatchUser>> = LoadState.Idle,
+    val loadingMore: Boolean = false,
+    val pageError: AppError? = null,
+)
+
+enum class WatchTab { ACTIVITY, LIST }
 
 @Serializable
 data class ProfileLink(val label: String, val url: String)
@@ -163,6 +186,8 @@ data class NoteItem(
 data class DirectoryPage(
     val profile: UserProfile,
     val submissions: Paged<SubmissionCard>,
+    val recentFollowers: List<WatchUser> = emptyList(),
+    val recentlyWatched: List<WatchUser> = emptyList(),
 )
 
 @Serializable

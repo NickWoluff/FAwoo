@@ -4,7 +4,11 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -12,7 +16,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,7 +37,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
@@ -56,8 +62,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
@@ -68,7 +79,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -76,6 +86,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navOptions
 import androidx.navigation.toRoute
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.data.network.UpdateResult
 import com.nickwoluff.fawoo.ui.screens.UpdateDialog
@@ -85,6 +97,7 @@ import com.nickwoluff.fawoo.data.model.LoadState
 import com.nickwoluff.fawoo.data.model.ProfileTab
 import com.nickwoluff.fawoo.data.model.ProfileUiState
 import com.nickwoluff.fawoo.data.model.SessionState
+import com.nickwoluff.fawoo.data.model.WatchTab
 import com.nickwoluff.fawoo.ui.components.AccountNames
 import com.nickwoluff.fawoo.ui.components.FeedOptionsContent
 import com.nickwoluff.fawoo.ui.components.OptionsDrawer
@@ -112,9 +125,9 @@ private data class TopDestination(
 private val topDestinations = listOf(
     TopDestination(Route.Home, R.string.nav_home, Icons.Filled.Home),
     TopDestination(Route.Browse, R.string.nav_browse, Icons.Filled.Search),
-    TopDestination(Route.Watch, R.string.nav_watch, Icons.Filled.Visibility),
+    TopDestination(Route.Watch, R.string.nav_watch, Icons.Filled.Favorite),
     TopDestination(Route.Inbox, R.string.nav_inbox, Icons.Filled.Email),
-    TopDestination(Route.Favorites, R.string.favorites_tab, Icons.Filled.Favorite),
+    TopDestination(Route.Favorites, R.string.favorites_tab, Icons.Filled.Star),
     TopDestination(Route.Manage, R.string.account_manage, Icons.Filled.ManageAccounts),
 )
 
@@ -163,6 +176,10 @@ fun FawApp(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             navController.currentBackStackEntry?.savedStateHandle?.set(RETRY_AFTER_VERIFICATION, true)
+            if (showOptions) {
+                showOptions = false
+                viewModel.loadFilterCatalog(force = true)
+            }
         }
     }
     val login: () -> Unit = { if (!signingOut) loginLauncher.launch(FaWebActivity.loginIntent(context)) }
@@ -203,7 +220,8 @@ fun FawApp(
 
     val currentEntry by navController.currentBackStackEntryAsState()
     val isHome = currentEntry?.destination?.hasRoute<Route.Home>() != false
-    val filterCatalog by viewModel.filterCatalog.collectAsStateWithLifecycle()
+    val catalogState by viewModel.filterCatalog.collectAsStateWithLifecycle()
+    val filterCatalog = catalogState.menus
     val visibleHome = remember(home, options, filterCatalog) { options.applyTo(home, filterCatalog) }
     val visibleBrowse = remember(browse, options, filterCatalog) { options.applyTo(browse, filterCatalog) }
     val visibleWatch = remember(watch, options, filterCatalog) { options.applyTo(watch, filterCatalog) }
@@ -267,6 +285,17 @@ fun FawApp(
                             scaleOut(fastSpatialFloat, targetScale = 0.99f)
                     }
                 },
+                predictivePopEnterTransition = {
+                    if (theme.predictiveBackEnabled) fadeIn(defaultEffects) else EnterTransition.None
+                },
+                predictivePopExitTransition = { edge ->
+                    if (theme.predictiveBackEnabled) {
+                        scaleOut(defaultSpatialFloat, targetScale = 0.9f) +
+                            slideOutHorizontally(defaultSpatialInt) { width ->
+                                if (edge == androidx.navigationevent.NavigationEvent.EDGE_RIGHT) -width / 12 else width / 12
+                            }
+                    } else ExitTransition.None
+                },
             ) {
                 composable<Route.Home> { entry ->
                     RetryAfterVerification(entry) { viewModel.loadHome(true) }
@@ -299,7 +328,10 @@ fun FawApp(
                     )
                 }
                 composable<Route.Watch> { entry ->
-                    RetryAfterVerification(entry) { viewModel.loadWatch(true) }
+                    val watchTab by viewModel.watchTab.collectAsStateWithLifecycle()
+                    RetryAfterVerification(entry) {
+                        if (watchTab == WatchTab.LIST) viewModel.loadWatchList(true) else viewModel.loadWatch(true)
+                    }
                     WatchScreen(
                         state = visibleWatch,
                         showTitles = submissionTitles ?: true,
@@ -312,6 +344,13 @@ fun FawApp(
                         onVerify = verify,
                         onOpenWeb = openWeb,
                         onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                        selectedTab = watchTab,
+                        onSelectTab = viewModel::selectWatchTab,
+                        watchList = viewModel.watchList.collectAsStateWithLifecycle().value,
+                        onLoadWatchList = viewModel::loadWatchList,
+                        onLoadMoreWatchList = viewModel::loadMoreWatchList,
+                        onProfile = { navController.navigate(Route.User(it)) },
+                        loadAvatar = viewModel::loadUserAvatar,
                     )
                 }
                 composable<Route.Inbox> { entry ->
@@ -352,6 +391,8 @@ fun FawApp(
                         showTitles = submissionTitles ?: true,
                         onShowTitles = viewModel::setSubmissionTitles,
                         onMessage = accountWeb,
+                        loadAvatar = viewModel::loadUserAvatar,
+                        onProfile = { navController.navigate(Route.User(it)) },
                     )
                 }
                 composable<Route.Favorites> { entry ->
@@ -387,25 +428,27 @@ fun FawApp(
                         pageModel.events.collect { snackbar.showSnackbar(eventMessage(it)) }
                     }
                     RetryAfterVerification(entry) { pageModel.openSubmission(route.id) }
-                    SubmissionScreen(
-                        id = route.id,
-                        state = detail,
-                        onLoad = { id, force -> pageModel.openSubmission(id, force) },
-                        onBack = { navController.popBackStack() },
-                        onFavorite = pageModel::toggleFavorite,
-                        onFavoriteWeb = accountWeb,
-                        onDownload = viewModel::download,
-                        onPostComment = pageModel::postComment,
-                        onAuthor = { navController.navigate(Route.User(it)) },
-                        onAuthorGallery = { navController.navigate(Route.User(it, ProfileTab.GALLERY)) },
-                        onFaLink = openFaLink,
-                        onRelatedSubmission = { navController.navigate(Route.Submission(it.id)) },
-                        showTitles = submissionTitles ?: true,
-                        signedIn = session is SessionState.LoggedIn,
-                        onLogin = login,
-                        onVerify = verify,
-                        onOpenWeb = openWeb,
-                    )
+                    PredictiveBackPage(entry, currentEntry, theme.predictiveBackEnabled) {
+                        SubmissionScreen(
+                            id = route.id,
+                            state = detail,
+                            onLoad = { id, force -> pageModel.openSubmission(id, force) },
+                            onBack = { navController.popBackStack() },
+                            onFavorite = pageModel::toggleFavorite,
+                            onFavoriteWeb = accountWeb,
+                            onDownload = viewModel::download,
+                            onPostComment = pageModel::postComment,
+                            onAuthor = { navController.navigate(Route.User(it)) },
+                            onAuthorGallery = { navController.navigate(Route.User(it, ProfileTab.GALLERY)) },
+                            onFaLink = openFaLink,
+                            onRelatedSubmission = { navController.navigate(Route.Submission(it.id)) },
+                            showTitles = submissionTitles ?: true,
+                            signedIn = session is SessionState.LoggedIn,
+                            onLogin = login,
+                            onVerify = verify,
+                            onOpenWeb = openWeb,
+                        )
+                    }
                 }
                 composable<Route.User> { entry ->
                     val route = entry.toRoute<Route.User>()
@@ -423,44 +466,53 @@ fun FawApp(
                         pageModel.loadProfile(route.username, force, route.initialTab, route.folder)
                     }
                     RetryAfterVerification(entry) { loadProfile(true) }
-                    ProfileScreen(
-                        state = profile,
-                        feed = profileFeed,
-                        session = session,
-                        username = route.username,
-                        ownProfile = false,
-                        onBack = { navController.popBackStack() },
-                        selectedTab = selectedTab,
-                        onLoad = loadProfile,
-                        onTabSelected = pageModel::selectProfileTab,
-                        onLoadMore = pageModel::loadMoreProfile,
-                        onLogin = login,
-                        onLogout = { confirmLogout = true },
-                        onVerify = verify,
-                        onOpenWeb = openWeb,
-                        onSubmission = { navController.navigate(Route.Submission(it.id)) },
-                        onJournal = { navController.navigate(Route.Journal(it)) },
-                        onToggleWatch = pageModel::toggleWatch,
-                        showTitles = submissionTitles ?: true,
-                        onShowTitles = viewModel::setSubmissionTitles,
-                        onMessage = accountWeb,
-                    )
+                    PredictiveBackPage(entry, currentEntry, theme.predictiveBackEnabled) {
+                        ProfileScreen(
+                            state = profile,
+                            feed = profileFeed,
+                            session = session,
+                            username = route.username,
+                            ownProfile = false,
+                            onBack = { navController.popBackStack() },
+                            selectedTab = selectedTab,
+                            onLoad = loadProfile,
+                            onTabSelected = pageModel::selectProfileTab,
+                            onLoadMore = pageModel::loadMoreProfile,
+                            onLogin = login,
+                            onLogout = { confirmLogout = true },
+                            onVerify = verify,
+                            onOpenWeb = openWeb,
+                            onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                            onJournal = { navController.navigate(Route.Journal(it)) },
+                            onToggleWatch = pageModel::toggleWatch,
+                            showTitles = submissionTitles ?: true,
+                            onShowTitles = viewModel::setSubmissionTitles,
+                            onMessage = accountWeb,
+                            loadAvatar = pageModel::loadUserAvatar,
+                            onProfile = { navController.navigate(Route.User(it)) },
+                        )
+                    }
                 }
                 composable<Route.Journal> { entry ->
                     val route = entry.toRoute<Route.Journal>()
                     val pageModel = hiltViewModel<FawViewModel>()
                     val journal by pageModel.journal.collectAsStateWithLifecycle()
                     RetryAfterVerification(entry) { pageModel.openJournal(route.id) }
-                    JournalScreen(
-                        id = route.id,
-                        state = journal,
-                        onLoad = { id, force -> pageModel.openJournal(id, force) },
-                        onBack = { navController.popBackStack() },
-                        onLogin = login,
-                        onVerify = verify,
-                        onOpenWeb = openWeb,
-                    )
+                    PredictiveBackPage(entry, currentEntry, theme.predictiveBackEnabled) {
+                        JournalScreen(
+                            id = route.id,
+                            state = journal,
+                            onLoad = { id, force -> pageModel.openJournal(id, force) },
+                            onBack = { navController.popBackStack() },
+                            onLogin = login,
+                            onVerify = verify,
+                            onOpenWeb = openWeb,
+                        )
+                    }
                 }
+            }
+            BackHandler(enabled = !theme.predictiveBackEnabled && navController.previousBackStackEntry != null) {
+                navController.popBackStack()
             }
         }
 
@@ -471,6 +523,9 @@ fun FawApp(
                 showTitles = submissionTitles ?: !isHome,
                 onShowTitles = viewModel::setSubmissionTitles,
                 catalog = filterCatalog,
+                catalogError = catalogState.error,
+                onRetryCatalog = { viewModel.loadFilterCatalog(force = true) },
+                onVerifyCatalog = verify,
             )
         }
         (updateState.result as? UpdateResult.Available)?.let { update ->
@@ -532,7 +587,7 @@ private fun AppShell(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = drawerState.isOpen,
+        gesturesEnabled = drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed,
         drawerContent = {
             ModalDrawerSheet(
                 drawerState = drawerState,
@@ -595,8 +650,20 @@ private fun AppShell(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
-            content(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                scope.launch { drawerState.open() }
+            Box(Modifier.fillMaxSize()) {
+                content(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                    scope.launch { drawerState.open() }
+                }
+                if (drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed ||
+                    drawerState.isAnimationRunning
+                ) {
+                    // 官方遮罩在抽屉尚未完全展开时不接收点击。
+                    Box(
+                        Modifier.matchParentSize().zIndex(1f).pointerInput(drawerState) {
+                            detectTapGestures { scope.launch { drawerState.close() } }
+                        },
+                    )
+                }
             }
         }
     }
@@ -607,6 +674,42 @@ private fun isRootTransition(from: NavBackStackEntry, to: NavBackStackEntry): Bo
     fun isRoot(entry: NavBackStackEntry) = entry.destination.hasRoute<Route.Me>() ||
         topDestinations.any { entry.destination.hasRoute(it.route::class) }
     return isRoot(from) && isRoot(to)
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PredictiveBackPage(
+    entry: NavBackStackEntry,
+    currentEntry: NavBackStackEntry?,
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val dispatcher = requireNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
+    val gesture by dispatcher.transitionState.collectAsStateWithLifecycle()
+    val isCurrent = currentEntry == entry
+    val swipingBack = enabled && isCurrent &&
+        (gesture as? NavigationEventTransitionState.InProgress)?.direction ==
+        NavigationEventTransitionState.TRANSITIONING_BACK
+    var wasSwiping by remember(entry) { mutableStateOf(false) }
+    LaunchedEffect(isCurrent, swipingBack) {
+        if (swipingBack) wasSwiping = true
+        else if (isCurrent) {
+            withFrameNanos {}
+            wasSwiping = false
+        }
+    }
+    val leaving = !isCurrent && wasSwiping
+    val opacity by animateFloatAsState(
+        targetValue = if (leaving) 0f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "返回页面淡出",
+    )
+    val corners = MaterialTheme.shapes.extraLarge
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        alpha = opacity
+        shape = if (swipingBack || leaving) corners else RectangleShape
+        clip = swipingBack || leaving
+    }) { content() }
 }
 
 private const val RETRY_AFTER_VERIFICATION = "retry_after_verification"
@@ -629,11 +732,11 @@ private fun navigateTop(navController: NavHostController, route: Route) {
     navController.navigate(
         route,
         navOptions {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+            popUpTo(navController.graph.id) {
+                inclusive = true
+                saveState = false
             }
             launchSingleTop = true
-            restoreState = true
         },
     )
 }

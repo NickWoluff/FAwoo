@@ -44,9 +44,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +69,9 @@ import com.nickwoluff.fawoo.data.model.AppError
 import com.nickwoluff.fawoo.data.model.ContentRating
 import com.nickwoluff.fawoo.data.model.Paged
 import com.nickwoluff.fawoo.data.model.SubmissionCard
+import com.nickwoluff.fawoo.data.model.WatchUser
+
+val LocalShowRatingBadges = compositionLocalOf { true }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -120,6 +125,14 @@ fun UserAvatar(url: String, size: Dp, modifier: Modifier = Modifier) {
             success = { SubcomposeAsyncImageContent() },
         )
     }
+}
+
+@Composable
+fun WatchUserAvatar(user: WatchUser, size: Dp, loadAvatar: suspend (String) -> String) {
+    val avatar by produceState(user.avatarUrl, user.username, user.avatarUrl) {
+        value = user.avatarUrl.ifBlank { loadAvatar(user.username) }
+    }
+    UserAvatar(avatar, size)
 }
 
 @Composable
@@ -191,30 +204,35 @@ fun SubmissionMasonry(
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
-                if (submission.thumbnailUrl.isBlank()) {
-                    Box(
-                        Modifier.fillMaxWidth().aspectRatio(aspect),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Collections,
-                            contentDescription = submission.title.takeIf { !showTitles },
-                        )
-                    }
-                } else AsyncImage(
-                    model = submission.thumbnailUrl,
-                    contentDescription = if (showTitles) submission.author.ifBlank { null }
-                    else listOf(submission.title, submission.author).filter(String::isNotBlank).joinToString(", "),
-                    modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
-                    contentScale = ContentScale.Fit,
-                    onSuccess = { state ->
-                        val drawable = state.result.drawable
-                        if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
-                            aspect = (drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight)
-                                .coerceIn(0.1f, 10f)
+                Box {
+                    if (submission.thumbnailUrl.isBlank()) {
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(aspect),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Collections,
+                                contentDescription = submission.title.takeIf { !showTitles },
+                            )
                         }
-                    },
-                )
+                    } else AsyncImage(
+                        model = submission.thumbnailUrl,
+                        contentDescription = if (showTitles) submission.author.ifBlank { null }
+                        else listOf(submission.title, submission.author).filter(String::isNotBlank).joinToString(", "),
+                        modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
+                        contentScale = ContentScale.Fit,
+                        onSuccess = { state ->
+                            val drawable = state.result.drawable
+                            if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                                aspect = (drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight)
+                                    .coerceIn(0.1f, 10f)
+                            }
+                        },
+                    )
+                    if (LocalShowRatingBadges.current) {
+                        RatingBadge(submission.rating, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                    }
+                }
                 if (showTitles && submission.title.isNotBlank()) {
                     Text(
                         submission.title,
@@ -287,12 +305,12 @@ fun SubmissionGridCard(
                     }
                 }
             }
-            RatingBadge(
-                rating = submission.rating,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-            )
+            if (LocalShowRatingBadges.current) {
+                RatingBadge(
+                    rating = submission.rating,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
+            }
         }
         if (showTitles || submission.author.isNotBlank()) Column(
             modifier = Modifier
