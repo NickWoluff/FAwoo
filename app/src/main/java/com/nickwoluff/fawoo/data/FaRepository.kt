@@ -1,0 +1,345 @@
+package com.nickwoluff.fawoo.data
+
+import android.util.Log
+import com.nickwoluff.fawoo.data.local.CachedPageEntity
+import com.nickwoluff.fawoo.data.local.PageCacheDao
+import com.nickwoluff.fawoo.data.model.AppError
+import com.nickwoluff.fawoo.data.model.ContentRating
+import com.nickwoluff.fawoo.data.model.DirectoryPage
+import com.nickwoluff.fawoo.data.model.InboxUiState
+import com.nickwoluff.fawoo.data.model.JournalDetail
+import com.nickwoluff.fawoo.data.model.NoteItem
+import com.nickwoluff.fawoo.data.model.NotificationItem
+import com.nickwoluff.fawoo.data.model.Paged
+import com.nickwoluff.fawoo.data.model.RepoResult
+import com.nickwoluff.fawoo.data.model.SearchQuery
+import com.nickwoluff.fawoo.data.model.SearchFilterForm
+import com.nickwoluff.fawoo.data.preferences.FeedOptions
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import com.nickwoluff.fawoo.data.model.FilterField
+import com.nickwoluff.fawoo.data.model.FilterMenu
+import com.nickwoluff.fawoo.data.model.FormField
+import com.nickwoluff.fawoo.data.model.SubmissionCard
+import com.nickwoluff.fawoo.data.model.SubmissionDetail
+import com.nickwoluff.fawoo.data.model.UserProfile
+import com.nickwoluff.fawoo.data.network.CookieStore
+import com.nickwoluff.fawoo.data.network.FaHttpClient
+import com.nickwoluff.fawoo.data.network.FaHttpResponse
+import com.nickwoluff.fawoo.data.network.FaOfflineException
+import com.nickwoluff.fawoo.data.parser.FaParser
+import com.nickwoluff.fawoo.data.parser.ParserDriftException
+import java.net.URLEncoder
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class FaRepository @Inject constructor(
+    private val http: FaHttpClient,
+    private val parser: FaParser,
+    private val cache: PageCacheDao,
+    private val cookieStore: CookieStore,
+) {
+    fun hasSession(): Boolean = cookieStore.hasSession()
+
+    fun currentAvatarUrl(): String = cookieStore.currentAvatarUrl()
+
+    fun currentDisplayName(): String = cookieStore.currentDisplayName()
+
+    fun currentUsername(): String? = cookieStore.currentUsername()
+
+    fun setCurrentUsername(username: String?) = cookieStore.setCurrentUsername(username)
+
+    fun logout() = cookieStore.clear()
+
+    suspend fun filterCatalog(): Map<FilterField, FilterMenu> {
+        val url = "/browse/"
+        val key = "browse-filter-catalog"
+        val cached = cache.get(key)
+        if (cached != null && System.currentTimeMillis() - cached.updatedAt < FILTER_CATALOG_MAX_AGE_MS) {
+            return parser.parseFilterCatalog(cached.payload, http.absoluteUrl(url))
+        }
+        val response = (safeGet(url) as? RepoResult.Success)?.value
+        if (response != null && response.statusCode in 200..299 && !response.isCloudflareChallenge) {
+            val catalog = parser.parseFilterCatalog(response.body, response.finalUrl)
+            if (catalog.isNotEmpty()) {
+                cache.put(CachedPageEntity(key, response.body, System.currentTimeMillis()))
+                return catalog
+            }
+        }
+        return cached?.let { parser.parseFilterCatalog(it.payload, http.absoluteUrl(url)) }.orEmpty()
+    }
+
+    suspend fun home(): RepoResult<Paged<SubmissionCard>> =
+        fetchParsed("/", "home") { html, url -> parser.parseFeed(html, url) }
+
+    suspend fun browse(
+        query: SearchQuery,
+        options: FeedOptions,
+    ): Pair<RepoResult<Paged<SubmissionCard>>, Set<FilterField>> {
+        val form = if (options.fields.isNotEmpty()) searchFilterForm() else null
+        val selections = options.fields.mapNotNull { (field, selected) ->
+            val (name, choices) = form?.controls?.get(field) ?: return@mapNotNull null
+            val choice = choices.firstOrNull { option ->
+                option.label.equals(selected, true) || option.value == selected ||
+                    (field == FilterField.TYPE && options.matchesType(selected, option.label))
+            }
+                ?: return@mapNotNull null
+            field to FormField(name, choice.value)
+        }.toMap()
+        val path = when {
+            form != null && selections.isNotEmpty() -> form.action.toHttpUrl().newBuilder()
+                .setQueryParameter("q", query.text)
+                .setQueryParameter("order-by", "recent")
+                .apply { selections.values.forEach { setQueryParameter(it.name, it.value) } }
+                .build().toString()
+            query.text.isNotBlank() -> buildSearchUrl(query)
+            else -> "/browse/"
+        }
+        val result = fetchParsed(path, "browse:$path", parse = parser::parseFeed)
+        return result to selections.keys
+    }
+
+    private suspend fun searchFilterForm(): SearchFilterForm? =
+        (fetchParsed("/search/", "search-filter-form") { html, url ->
+            parser.parseSearchFilterForm(html, url) ?: throw ParserDriftException("Search filters missing")
+        } as? RepoResult.Success)?.value
+
+    suspend fun nextPage(url: String): RepoResult<Paged<SubmissionCard>> =
+        fetchParsed(url, "page:${url.hashCode()}") { html, finalUrl -> parser.parseFeed(html, finalUrl) }
+
+    suspend fun watchFeed(): RepoResult<Paged<SubmissionCard>> =
+        fetchParsed("/msg/submissions/", "watch", requireSession = true) { html, url ->
+            parser.parseFeed(html, url)
+        }
+
+    suspend fun submission(id: String): RepoResult<SubmissionDetail> =
+        fetchParsed("/view/$id/", "submission:$id") { html, url ->
+            parser.parseSubmission(html, id, url)
+        }
+
+    suspend fun user(username: String): RepoResult<UserProfile> =
+        fetchParsed("/user/$username/", "user:$username") { html, url ->
+            parser.parseUser(html, username, url)
+        }
+
+    suspend fun directory(username: String): RepoResult<DirectoryPage> =
+        fetchParsed("/user/$username/", "user:$username") { html, url ->
+            val profile = parser.parseUser(html, username, url)
+            if (hasSession() && profile.username.equals(currentUsername(), ignoreCase = true)) {
+                if (profile.displayName.isNotBlank()) cookieStore.setCurrentDisplayName(profile.displayName)
+                if (profile.avatarUrl.isNotBlank()) cookieStore.setCurrentAvatarUrl(profile.avatarUrl)
+            }
+            val preview = parser.parseProfilePreview(html, url)
+            DirectoryPage(profile, preview)
+        }.let { result ->
+            val page = (result as? RepoResult.Success)?.value ?: return@let result
+            if (page.submissions.items.isNotEmpty() || page.profile.submissions == "0") return@let result
+            val ownGallery = (gallery(username) as? RepoResult.Success)?.value ?: return@let result
+            RepoResult.Success(page.copy(submissions = Paged(ownGallery.items.take(12))))
+        }
+
+    suspend fun gallery(
+        username: String,
+        folder: String? = null,
+        pageUrl: String? = null,
+    ): RepoResult<Paged<SubmissionCard>> {
+        val path = pageUrl ?: ("/gallery/$username/" + if (folder == null) "" else "folder/$folder/")
+        return fetchParsed(path, "gallery:$username:$folder:$path") { html, url ->
+            parser.parseFeed(html, url)
+        }
+    }
+
+    suspend fun scraps(username: String, pageUrl: String? = null): RepoResult<Paged<SubmissionCard>> =
+        fetchParsed(pageUrl ?: "/scraps/$username/", listOf("scraps", username, pageUrl ?: "first").joinToString(":")) { html, url ->
+            parser.parseFeed(html, url)
+        }
+
+    suspend fun favorites(username: String, pageUrl: String? = null): RepoResult<Paged<SubmissionCard>> =
+        fetchParsed(pageUrl ?: "/favorites/$username/", listOf("favorites", username, pageUrl ?: "first").joinToString(":")) { html, url ->
+            parser.parseFeed(html, url)
+        }
+
+    suspend fun journals(username: String): RepoResult<Paged<SubmissionCard>> =
+        fetchParsed("/journals/$username/", "journals:$username") { html, url ->
+            val links = org.jsoup.Jsoup.parse(html, url)
+                .select("a[href^=/journal/]")
+                .distinctBy { it.attr("href") }
+                .mapNotNull { link ->
+                    val journalUrl = http.absoluteUrl(link.attr("href"), url)
+                    val id = Regex("""/journal/(\d+)""").find(journalUrl)?.groupValues?.getOrNull(1)
+                        ?: return@mapNotNull null
+                    SubmissionCard(
+                        id = id,
+                        title = link.text().trim().ifBlank { "Journal" },
+                        author = username,
+                        rating = ContentRating.GENERAL,
+                        kind = com.nickwoluff.fawoo.data.model.SubmissionKind.TEXT,
+                        thumbnailUrl = "",
+                        pageUrl = journalUrl,
+                    )
+                }
+            Paged(links)
+        }
+
+    suspend fun journal(id: String): RepoResult<JournalDetail> =
+        fetchParsed("/journal/$id/", "journal:$id") { html, url ->
+            parser.parseJournal(html, id, url)
+        }
+
+    suspend fun notifications(): RepoResult<List<NotificationItem>> =
+        fetchParsed("/msg/submissions/", "notifications", requireSession = true) { html, url ->
+            parser.parseNotifications(html, url)
+        }
+
+    suspend fun notes(): RepoResult<List<NoteItem>> =
+        fetchParsed("/msg/pms/", "notes", requireSession = true) { html, url ->
+            parser.parseNotes(html, url)
+        }
+
+    suspend fun toggleFavorite(detail: SubmissionDetail): RepoResult<Unit> {
+        val form = detail.favoriteForm
+        if (form == null) return mutate(detail.favoriteUrl)
+        if (!hasSession()) return RepoResult.Failure(AppError.SessionExpired)
+        return mutationResult(safePost(form.action, form.fields.associate { it.name to it.value }))
+    }
+
+    suspend fun toggleWatch(url: String): RepoResult<Unit> =
+        mutate(url)
+
+    suspend fun postComment(
+        action: String,
+        hiddenFields: List<com.nickwoluff.fawoo.data.model.FormField>,
+        text: String,
+        replyTo: String? = null,
+    ): RepoResult<Unit> {
+        val fields = linkedMapOf<String, String>().apply {
+            hiddenFields.forEach { put(it.name, it.value) }
+            put("action", "reply")
+            if (!replyTo.isNullOrBlank()) put("replyto", replyTo)
+            put("reply", text)
+            put("submit", "Post Comment")
+        }
+        return when (val response = safePost(action, fields)) {
+            is RepoResult.Failure -> response
+            is RepoResult.Success -> {
+                if (response.value.statusCode in 200..399) RepoResult.Success(Unit)
+                else RepoResult.Failure(AppError.Network("HTTP ${response.value.statusCode}"))
+            }
+        }
+    }
+
+    suspend fun detectCurrentUsername(): String? {
+        currentUsername()?.let { return it }
+        val result = fetchParsed("/", "session-user", requireSession = true) { html, _ ->
+            parser.parseCurrentUsername(html)
+        }
+        return (result as? RepoResult.Success)?.value?.also { cookieStore.setCurrentUsername(it) }
+    }
+
+    suspend fun clearCache() = cache.clear()
+
+    private suspend fun mutate(pathOrUrl: String): RepoResult<Unit> {
+        if (!hasSession()) return RepoResult.Failure(AppError.SessionExpired)
+        return mutationResult(safeGet(pathOrUrl))
+    }
+
+    private fun mutationResult(response: RepoResult<FaHttpResponse>): RepoResult<Unit> =
+        when (response) {
+            is RepoResult.Failure -> response
+            is RepoResult.Success -> {
+                val value = response.value
+                when {
+                    value.isCloudflareChallenge -> RepoResult.Failure(AppError.ChallengeRequired(value.finalUrl))
+                    parser.isLoginPage(value.body) -> RepoResult.Failure(AppError.SessionExpired)
+                    value.statusCode in 200..399 -> RepoResult.Success(Unit)
+                    else -> RepoResult.Failure(AppError.Network("HTTP ${value.statusCode}"))
+                }
+            }
+        }
+
+    private suspend fun <T> fetchParsed(
+        pathOrUrl: String,
+        cacheKey: String,
+        requireSession: Boolean = false,
+        parse: (String, String) -> T,
+    ): RepoResult<T> {
+        if (requireSession && !hasSession()) return RepoResult.Failure(AppError.SessionExpired)
+        val response = when (val result = safeGet(pathOrUrl)) {
+            is RepoResult.Failure -> {
+                val cached = cache.get(cacheKey) ?: return result
+                val cachedUrl = http.absoluteUrl(pathOrUrl)
+                return runCatching { parse(cached.payload, cachedUrl) }
+                    .fold(
+                        onSuccess = { RepoResult.Success(it) },
+                        onFailure = { RepoResult.Failure(AppError.ParserChanged(cachedUrl)) },
+                    )
+            }
+            is RepoResult.Success -> result.value
+        }
+
+        when {
+            response.isCloudflareChallenge ->
+                return RepoResult.Failure(AppError.ChallengeRequired(response.finalUrl))
+            response.statusCode == 404 ->
+                return RepoResult.Failure(AppError.Network("404"))
+            response.statusCode !in 200..299 ->
+                return RepoResult.Failure(AppError.Network("HTTP ${response.statusCode}"))
+            requireSession && parser.isLoginPage(response.body) ->
+                return RepoResult.Failure(AppError.SessionExpired)
+        }
+
+        if (hasSession()) parser.parseAccount(response.body, response.finalUrl)?.let { account ->
+            if (cookieStore.currentUsername() != account.username) cookieStore.setCurrentUsername(account.username)
+            if (account.avatarUrl.isNotBlank()) cookieStore.setCurrentAvatarUrl(account.avatarUrl)
+            if (account.displayName.isNotBlank()) cookieStore.setCurrentDisplayName(account.displayName)
+        }
+        return try {
+            val parsed = parse(response.body, response.finalUrl)
+            cache.put(CachedPageEntity(cacheKey, response.body, System.currentTimeMillis()))
+            RepoResult.Success(parsed)
+        } catch (error: ParserDriftException) {
+            RepoResult.Failure(AppError.ParserChanged(response.finalUrl))
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            RepoResult.Failure(AppError.Unknown(error.message.orEmpty()))
+        }
+    }
+
+    private suspend fun safeGet(pathOrUrl: String): RepoResult<FaHttpResponse> =
+        try {
+            RepoResult.Success(http.get(pathOrUrl))
+        } catch (_: FaOfflineException) {
+            RepoResult.Failure(AppError.Offline)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(LOG_TAG, "Fur Affinity GET failed: ${pathOrUrl.substringBefore('?')}", error)
+            RepoResult.Failure(AppError.Network(error.message.orEmpty()))
+        }
+
+    private suspend fun safePost(
+        pathOrUrl: String,
+        fields: Map<String, String>,
+    ): RepoResult<FaHttpResponse> =
+        try {
+            RepoResult.Success(http.post(pathOrUrl, fields))
+        } catch (_: FaOfflineException) {
+            RepoResult.Failure(AppError.Offline)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(LOG_TAG, "Fur Affinity POST failed: ${pathOrUrl.substringBefore('?')}", error)
+            RepoResult.Failure(AppError.Network(error.message.orEmpty()))
+        }
+
+    private fun buildSearchUrl(query: SearchQuery): String {
+        val encoded = URLEncoder.encode(query.text, "UTF-8")
+        return "/search/?q=$encoded&order-by=recent"
+    }
+
+    private companion object {
+        const val FILTER_CATALOG_MAX_AGE_MS = 86_400_000L
+        const val LOG_TAG = "FawooRepository"
+    }
+}

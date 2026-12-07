@@ -1,0 +1,386 @@
+package com.nickwoluff.fawoo
+
+import com.google.common.truth.Truth.assertThat
+import com.nickwoluff.fawoo.data.model.ContentRating
+import com.nickwoluff.fawoo.data.model.FilterField
+import com.nickwoluff.fawoo.data.model.SubmissionKind
+import com.nickwoluff.fawoo.data.parser.FaParser
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class FaParserTest {
+    private val parser = FaParser()
+    private val base = "https://www.furaffinity.net/"
+
+    @Test
+    fun `parses gallery cards and opaque next page`() {
+        val page = parser.parseFeed(
+            FEED_HTML,
+            "https://www.furaffinity.net/browse/",
+        )
+
+        assertThat(page.items).hasSize(2)
+        assertThat(page.items.first().id).isEqualTo("60099018")
+        assertThat(page.items.first().title).isEqualTo("Commission 13")
+        assertThat(page.items.first().author).isEqualTo("iresuds")
+        assertThat(page.items.first().rating).isEqualTo(ContentRating.GENERAL)
+        assertThat(page.items.first().kind).isEqualTo(SubmissionKind.IMAGE)
+        assertThat(page.items.first().thumbnailUrl).isEqualTo("https://t.furaffinity.net/60099018.jpg")
+        assertThat(page.nextUrl).contains("page=2")
+    }
+
+    @Test
+    fun `parses submission details and extracts action fields`() {
+        val detail = parser.parseSubmission(
+            SUBMISSION_HTML,
+            id = "49338772",
+            baseUrl = "https://www.furaffinity.net/view/49338772/",
+        )
+
+        assertThat(detail.title).isEqualTo("The hookah")
+        assertThat(detail.author).isEqualTo("AnnetPeas")
+        assertThat(detail.rating).isEqualTo(ContentRating.GENERAL)
+        assertThat(detail.mediaUrl).isEqualTo(
+            "https://d.furaffinity.net/art/annetpeas/1665402309/the-hookah.png",
+        )
+        assertThat(detail.favoriteUrl).contains("/fav/49338772/")
+        assertThat(detail.commentFields.map { it.name }).containsExactly("f", "action")
+        assertThat(detail.comments).hasSize(1)
+        assertThat(detail.comments.first().author).isEqualTo("Commenter")
+    }
+
+    @Test
+    fun `parses user profile`() {
+        val profile = parser.parseUser(
+            USER_HTML,
+            username = "example_user",
+            baseUrl = "https://www.furaffinity.net/user/example_user/",
+        )
+
+        assertThat(profile.displayName).isEqualTo("Example User")
+        assertThat(profile.avatarUrl).isEqualTo("https://a.furaffinity.net/example.gif")
+        assertThat(profile.title).isEqualTo("Digital Artist")
+        assertThat(profile.isWatched).isTrue()
+    }
+
+    @Test
+    fun emptyGalleryScrapsAndFavoritesAreValidPages() {
+        listOf("gallery", "scraps", "favorites").forEach { section ->
+            val page = parser.parseFeed(
+                """
+                    <html><body>
+                      <userpage-nav-header><a href="/user/creator/">Creator</a></userpage-nav-header>
+                      <nav class="userpage-nav"><a href="/$section/creator/">$section</a></nav>
+                      <main id="userpage"><div>There are no submissions to list</div></main>
+                    </body></html>
+                """.trimIndent(),
+                "${base}$section/creator/",
+            )
+            assertThat(page.items).isEmpty()
+            assertThat(page.nextUrl).isNull()
+        }
+    }
+
+    @Test
+    fun emptyGalleryDetectionDoesNotDiscardUnreadableCards() {
+        val html = """
+            <section class="gallery"><figure id="sid-1"><img src="/preview.png"></figure></section>
+            <div class="notice">There are no comments</div>
+        """.trimIndent()
+        assertThrows(IllegalStateException::class.java) {
+            parser.parseFeed(html, "${base}gallery/creator/")
+        }
+    }
+
+    @Test
+    fun explicitEmptyGalleryMessageIsRecognizedWithoutCards() {
+        val page = parser.parseFeed(
+            """<main class="gallery-empty">This gallery has no submissions yet.</main>""",
+            "${base}gallery/creator/",
+        )
+        assertThat(page.items).isEmpty()
+    }
+
+    @Test
+    fun `detects login and malformed pages`() {
+        assertThat(parser.isLoginPage("<form action=\"/login/\"><input name=\"loginname\"></form>")).isTrue()
+        assertThrows(IllegalStateException::class.java) {
+            parser.parseFeed("<html><body>No cards</body></html>", "https://www.furaffinity.net/")
+        }
+    }
+
+    @Test
+    fun `sanitizes scripts and inline handlers`() {
+        val clean = parser.sanitize(
+            "<p onclick=\"steal()\">Safe <a href=\"https://example.test\">link</a></p>" +
+                "<script>alert(1)</script><img src=\"https://a.furaffinity.net/a.png\" onerror=\"x()\">",
+        )
+
+        assertThat(clean).doesNotContain("script")
+        assertThat(clean).doesNotContain("onclick")
+        assertThat(clean).doesNotContain("onerror")
+        assertThat(clean).contains("https://example.test")
+    }
+
+    @Test
+    fun parsesLinkedThumbnailsAndQueryPagination() {
+        val gallery = parser.parseFeed(
+            """
+                <section id="gallery-gallery">
+                  <a href="https://www.furaffinity.net/full/182/">
+                    <img data-src="//t.furaffinity.net/182.jpg" width="180" height="300" alt="Portrait">
+                  </a>
+                  <a href="/view/183/"><img src="/images/square.jpg" alt="Square"></a>
+                </section>
+                <a rel="next" href="?cursor=q7">Next</a>
+            """.trimIndent(),
+            "https://www.furaffinity.net/gallery/example/folder/32/",
+        )
+        assertThat(gallery.items.map { it.id }).containsExactly("182", "183").inOrder()
+        assertThat(gallery.items.first().thumbnailAspectRatio).isEqualTo(0.6f)
+        assertThat(gallery.items.first().title).isEqualTo("Portrait")
+        assertThat(gallery.nextUrl).isEqualTo("https://www.furaffinity.net/gallery/example/folder/32/?cursor=q7")
+        assertThat(parser.parseFeed("<section class='gallery'></section>", "https://www.furaffinity.net/gallery/example/")
+            .items).isEmpty()
+    }
+
+    @Test
+    fun parsesSubmissionMetadataFoldersAndRelatedMedia() {
+        val detail = parser.parseSubmission(
+            """
+                <header class="submission-header">
+                  <h1 class="submission-title">Study notes</h1>
+                  <a href="/user/illustrator/">Illustrator</a><time datetime="2026-11-18"></time>
+                </header>
+                <div class="submission-content">
+                  <video><source src="//d.furaffinity.net/art/example/video.mp4"></video>
+                </div>
+                <div class="submission-sidebar">
+                  <dl><dt>Category</dt><dd>Artwork</dd><dt>Resolution</dt><dd>840 × 1200</dd>
+                    <dt>Rating</dt><dd>Mature</dd><dt>Views</dt><dd>810</dd></dl>
+                  <a href="/gallery/illustrator/folder/32/Studies">Studies</a>
+                </div>
+                <div class="tags-row"><a href="/search/?q=study">study</a></div>
+                <div class="mini-gallery"><a href="/view/189/"><img src="//t.furaffinity.net/189.jpg"></a></div>
+            """.trimIndent(),
+            "188",
+            "https://www.furaffinity.net/view/188/",
+        )
+        assertThat(detail.authorUrl).isEqualTo("https://www.furaffinity.net/user/illustrator/")
+        assertThat(detail.postedAt).isEqualTo("2026-11-18")
+        assertThat(detail.views).isEqualTo("810")
+        assertThat(detail.kind).isEqualTo(SubmissionKind.VIDEO)
+        assertThat(detail.rating).isEqualTo(ContentRating.MATURE)
+        assertThat(detail.metadata.map { it.label }).containsExactly("Category", "Resolution")
+        assertThat(detail.keywords).containsExactly("study")
+        assertThat(detail.folders.single().url).endsWith("/gallery/illustrator/folder/32/Studies")
+        assertThat(detail.related.single().id).isEqualTo("189")
+        assertThat(detail.commentAction).isEmpty()
+    }
+
+    @Test
+    fun recognizesAlternateProfileAndRejectsUnrelatedDocument() {
+        val url = "https://www.furaffinity.net/user/illustrator/"
+        val profile = parser.parseUser(
+            """
+                <header id="user-profile-header"><h1>Illustrator</h1></header>
+                <div id="userpage-profile"><p>Profile</p></div>
+                <div id="commission-status">Open</div>
+                <ul id="user-stats"><li><b>Views:</b> 20</li></ul>
+                <div id="user-contacts"><a href="https://example.org/">Portfolio</a></div>
+            """.trimIndent(),
+            "illustrator",
+            url,
+        )
+        assertThat(profile.views).isEqualTo("20")
+        assertThat(profile.commissionStatus).isEqualTo("Open")
+        assertThat(profile.contacts.single().label).isEqualTo("Portfolio")
+        assertThrows(IllegalStateException::class.java) {
+            parser.parseUser("<main>Missing</main>", "illustrator", url)
+        }
+        assertThat(parser.parseCurrentUsername("<div data-username='illustrator'>Other account</div>")).isNull()
+    }
+
+    @Test
+    fun parsesLazyAccountAvatarAndIndexedGalleryTags() {
+        val account = parser.parseAccount(
+            """<a id="my-username" href="/user/creator/"><img data-src="//a.furaffinity.net/creator.gif"></a>""",
+            base,
+        )
+        assertThat(account?.username).isEqualTo("creator")
+        assertThat(account?.avatarUrl).isEqualTo("https://a.furaffinity.net/creator.gif")
+        val feed = parser.parseFeed(
+            """
+            <section class="gallery"><figure id="sid-1" data-tags="solo_female landscape" data-species="wolf">
+              <a href="/view/1/"><img src="//t.furaffinity.net/1.jpg"></a>
+            </figure></section>
+            """.trimIndent(),
+            base,
+        )
+        assertThat(feed.items.single().tags).containsExactly("solo_female", "landscape")
+        assertThat(feed.items.single().species).isEqualTo("wolf")
+    }
+
+    @Test
+    fun keepsOfficialChoiceValuesAndGroups() {
+        val html = """
+            <form action="/search/" method="get">
+              <input name="q">
+              <select name="species">
+                <option value="1">All Species</option>
+                <optgroup label="Felines"><option value="42">Housecat</option></optgroup>
+                <optgroup label="Unavailable" disabled><option value="43">Hidden</option></optgroup>
+              </select>
+              <label><input type="checkbox" name="gender[]" value="2">Female</label>
+            </form>
+        """.trimIndent()
+        val catalog = parser.parseFilterCatalog(html, base)
+        val species = catalog.getValue(FilterField.SPECIES).choices.single()
+        assertThat(species.label).isEqualTo("Housecat")
+        assertThat(species.value).isEqualTo("42")
+        assertThat(species.group).isEqualTo("Felines")
+        val form = requireNotNull(parser.parseSearchFilterForm(html, base))
+        assertThat(form.action).isEqualTo("${base}search/")
+        assertThat(form.controls.getValue(FilterField.SPECIES).first).isEqualTo("species")
+        assertThat(form.controls.getValue(FilterField.GENDER).second.single().label).isEqualTo("Female")
+    }
+
+    @Test
+    fun recentWorksExcludeFavoritesAndOtherArtists() {
+        val html = """
+            <section class="gallery" id="gallery-latest-favorites">
+              <figure id="sid-7"><a href="/view/7/"><img src="//t.furaffinity.net/7.jpg"></a></figure>
+            </section>
+            <section class="gallery" id="gallery-latest-submissions">
+              <figure id="sid-8"><a href="/view/8/"><img src="//t.furaffinity.net/8.jpg"></a></figure>
+              <figure id="sid-9"><a href="/view/9/"><img src="//t.furaffinity.net/9.jpg"></a>
+              <figcaption><a href="/user/someone-else/">Someone else</a></figcaption></figure>
+              <div class="favorites">
+                <figure id="sid-10"><a href="/view/10/"><img src="//t.furaffinity.net/10.jpg"></a></figure>
+              </div>
+            </section>
+        """.trimIndent()
+        val preview = parser.parseProfilePreview(html, "${base}user/creator/")
+        assertThat(preview.items.map { it.id }).containsExactly("8")
+    }
+
+    @Test
+    fun readsAvatarFromCurrentProfileHeaderInsteadOfAccountNav() {
+        val html = """
+            <img class="loggedin_user_avatar" src="//a.furaffinity.net/me.gif">
+            <userpage-nav-header>
+              <userpage-nav-avatar><img src="//a.furaffinity.net/artist/A B.gif"></userpage-nav-avatar>
+              <a class="c-usernameBlock__displayName" href="/user/artist/">Artist Name</a>
+              <userpage-nav-user-details>
+                <span class="user-title">Artist | <span class="popup_date" data-time="1704067200" title="Jan 1, 2024">2 years ago</span></span>
+              </userpage-nav-user-details>
+            </userpage-nav-header>
+        """.trimIndent()
+        val user = parser.parseUser(html, "artist", "${base}user/artist/")
+        assertThat(user.avatarUrl).isEqualTo("https://a.furaffinity.net/artist/A%20B.gif")
+        assertThat(user.displayName).isEqualTo("Artist Name")
+        assertThat(user.username).isEqualTo("artist")
+        assertThat(user.joinedAtEpochSeconds).isEqualTo(1704067200L)
+        assertThat(user.joinDate).isEqualTo("Jan 1, 2024")
+        assertThat(user.title).isEqualTo("Artist")
+    }
+
+    @Test
+    fun favoriteActionPreservesServerFieldsAndIgnoresDifferentSubmission() {
+        val html = """
+            <h1 class="submission-title">Artwork</h1>
+            <div class="submission-page-stats">
+              <div><div>18</div></div><div><div>2</div></div><div><div>1,234</div></div>
+            </div>
+            <div id="submission-options">
+              <a href="/fav/5/?key=wrong">Favorite</a>
+              <a href="https://example.test/fav/6/?key=wrong">Favorite</a>
+              <form action="/unfav/6/?key=provided" method="post">
+                <input name="token" type="hidden" value="mock">
+              </form>
+            </div>
+        """.trimIndent()
+        val detail = parser.parseSubmission(html, "6", "${base}view/6/")
+        assertThat(detail.favoriteCount).isEqualTo("1,234")
+        assertThat(detail.isFavorite).isTrue()
+        assertThat(detail.favoriteUrl).isEmpty()
+        val form = requireNotNull(detail.favoriteForm)
+        assertThat(form.action).isEqualTo("${base}unfav/6/?key=provided")
+        assertThat(form.fields.single().value).isEqualTo("mock")
+    }
+
+    private companion object {
+        const val FEED_HTML = """
+            <html><body>
+            <section class="gallery">
+              <figure id="sid-60099018" class="r-general t-image u-iresuds">
+                <a href="/view/60099018/"><img src="//t.furaffinity.net/60099018.jpg"></a>
+                <figcaption>
+                  <p><a href="/view/60099018/" title="Commission 13">Commission 13</a></p>
+                  <p>by <a href="/user/iresuds/">iresuds</a></p>
+                </figcaption>
+              </figure>
+              <figure id="sid-60099019" class="r-mature t-text u-writer">
+                <a href="/view/60099019/"><img src="//t.furaffinity.net/60099019.jpg"></a>
+                <figcaption>
+                  <p><a href="/view/60099019/" title="Story">Story</a></p>
+                  <p>by <a href="/user/writer/">writer</a></p>
+                </figcaption>
+              </figure>
+            </section>
+            <form method="get">
+              <input type="hidden" name="page" value="2">
+              <button type="submit">Next</button>
+            </form>
+            </body></html>
+        """
+
+        const val SUBMISSION_HTML = """
+            <html><body>
+            <div class="submission-description-artist">
+              <img class="submission-user-icon avatar" src="//a.furaffinity.net/annetpeas.gif">
+              <a href="/user/annetpeas/">AnnetPeas</a>
+              <span class="popup_date" title="October 10, 2022"></span>
+            </div>
+            <div class="submission-title"><h2>The hookah</h2></div>
+            <img id="submissionImg"
+                 data-fullview-src="//d.furaffinity.net/art/annetpeas/1665402309/the-hookah.png"
+                 data-preview-src="//t.furaffinity.net/49338772@600.jpg">
+            <div class="submission-page-stats">
+              <div title="Views"><div>810</div><div class="highlight">Views</div></div>
+              <div title="Comments"><div>1</div><div class="highlight">Comments</div></div>
+              <div title="Favorites"><div>65</div><div class="highlight">Favorites</div></div>
+            </div>
+            <a href="/fav/49338772/?key=abc">+Fav</a>
+            <a href="//d.furaffinity.net/art/annetpeas/1665402309/the-hookah.png">Download</a>
+            <div class="c-contentRating--general">General</div>
+            <div class="submission-description-text user-submitted-links">
+              A safe description with <a href="https://example.test">a link</a>.
+            </div>
+            <form id="add_comment_form" action="/view/49338772/" method="post">
+              <input type="hidden" name="f" value="0">
+              <input type="hidden" name="action" value="reply">
+            </form>
+            <div id="comments-submission">
+              <article class="comment" data-comment-id="123">
+                <a href="/user/commenter/">Commenter</a>
+                <span class="comment-date">today</span>
+                <div class="comment-user-text">Nice work</div>
+              </article>
+            </div>
+            </body></html>
+        """
+
+        const val USER_HTML = """
+            <html><body>
+            <div class="userpage-header">
+              <h1>Example User</h1>
+              <div class="user-title">Digital Artist</div>
+              <img class="avatar" src="//a.furaffinity.net/example.gif">
+            </div>
+            <a href="/unwatch/example_user/">Unwatch</a>
+            <div class="userpage-profile"><div class="user-submitted-links">Profile text</div></div>
+            </body></html>
+        """
+    }
+}

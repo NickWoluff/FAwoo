@@ -1,0 +1,677 @@
+package com.nickwoluff.fawoo.data.parser
+
+import com.nickwoluff.fawoo.data.model.CommentItem
+import com.nickwoluff.fawoo.data.model.ContentRating
+import com.nickwoluff.fawoo.data.model.FormField
+import com.nickwoluff.fawoo.data.model.FavoriteForm
+import com.nickwoluff.fawoo.data.model.FilterChoice
+import com.nickwoluff.fawoo.data.model.FilterField
+import com.nickwoluff.fawoo.data.model.FilterMenu
+import com.nickwoluff.fawoo.data.model.SearchFilterForm
+import com.nickwoluff.fawoo.data.model.SessionState
+import com.nickwoluff.fawoo.data.model.JournalDetail
+import com.nickwoluff.fawoo.data.model.NoteItem
+import com.nickwoluff.fawoo.data.model.NotificationItem
+import com.nickwoluff.fawoo.data.model.Paged
+import com.nickwoluff.fawoo.data.model.ProfileLink
+import com.nickwoluff.fawoo.data.model.SubmissionFolder
+import com.nickwoluff.fawoo.data.model.SubmissionMetadata
+import java.net.URI
+import com.nickwoluff.fawoo.data.model.SubmissionCard
+import com.nickwoluff.fawoo.data.model.SubmissionDetail
+import com.nickwoluff.fawoo.data.model.SubmissionKind
+import com.nickwoluff.fawoo.data.model.UserProfile
+import javax.inject.Inject
+import javax.inject.Singleton
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.safety.Safelist
+
+class ParserDriftException(message: String) : IllegalStateException(message)
+
+@Singleton
+class FaParser @Inject constructor() {
+    fun parseFilterCatalog(html: String, baseUrl: String): Map<FilterField, FilterMenu> {
+        val document = Jsoup.parse(html, baseUrl)
+        return filterControls(document).mapValues { (_, control) -> FilterMenu(control.second) }
+    }
+
+    fun parseSearchFilterForm(html: String, baseUrl: String): SearchFilterForm? {
+        val document = Jsoup.parse(html, baseUrl)
+        val form = document.select("form:has(input[name=q])").firstOrNull {
+            (it.attr("method").isBlank() || it.attr("method").equals("get", true)) &&
+                faPath(it.attr("action").ifBlank { baseUrl }, baseUrl)?.trimEnd('/') == "/search" &&
+                filterControls(it).isNotEmpty()
+        } ?: return null
+        return SearchFilterForm(absolute(form.attr("action").ifBlank { baseUrl }, baseUrl), filterControls(form))
+    }
+
+    private fun filterControls(scope: Element): Map<FilterField, Pair<String, List<FilterChoice>>> =
+        FILTER_FIELDS.mapNotNull { (field, names) ->
+            val select = scope.select("select[name]:not([disabled])").firstOrNull { it.attr("name") in names }
+            val control = if (select == null && field == FilterField.GENDER) {
+                val checks = scope.select("input[type=checkbox][name][value]:not([disabled])")
+                    .filter { it.attr("name") in names }
+                checks.firstOrNull()?.let { first ->
+                    val name = first.attr("name")
+                    name to checks.filter { it.attr("name") == name }.mapNotNull { check ->
+                        val label = check.closest("label")?.text()?.takeIf(String::isNotBlank)
+                            ?: scope.select("label[for]").firstOrNull {
+                                check.id().isNotBlank() && it.attr("for") == check.id()
+                            }?.text()
+                            ?: return@mapNotNull null
+                        FilterChoice(check.attr("value"), label)
+                    }
+                }
+            } else select?.let {
+                it.attr("name") to it.select("option:not([disabled])").mapNotNull { option ->
+                    if (option.closest("optgroup[disabled]") != null) return@mapNotNull null
+                    val label = option.text().trim()
+                    if (label.isBlank() || ANY_FILTER.matches(label)) return@mapNotNull null
+                    FilterChoice(option.attr("value").ifBlank { label }, label, option.closest("optgroup")?.attr("label").orEmpty())
+                }
+            }
+            control?.takeIf { it.second.isNotEmpty() }?.let { field to (it.first to it.second.distinctBy(FilterChoice::value)) }
+        }.toMap()
+
+    fun parseFeed(html: String, baseUrl: String): Paged<SubmissionCard> {
+        val document = Jsoup.parse(html, baseUrl)
+        val cards = submissionCards(document, baseUrl)
+        if (cards.isNotEmpty()) return Paged(cards, findNextUrl(document, baseUrl))
+
+        val path = faPath(baseUrl, BASE_URL).orEmpty()
+        val isUserGallery = USER_GALLERY_PATH.matches(path)
+        val gallery = document.selectFirst(GALLERY_CONTAINERS)
+        val hasSubmissionMarkup = document.select(GALLERY_ITEMS).any {
+            it.selectFirst("img, a[href]") != null
+        } || document.select("a[href]:has(img)").any { submissionId(it.attr("href"), baseUrl) != null }
+        if (hasSubmissionMarkup || isLoginPage(document) || document.selectFirst("#challenge-form") != null) {
+            throw ParserDriftException("Gallery items could not be read")
+        }
+
+        val explicitMessage = document.select(
+            ".section-body, .notice, .message, .no-results, .gallery-empty, .gallery-message, #gallery, #main-window",
+        ).any { isEmptyGalleryMessage(it.text()) }
+        val emptyUserGallery = isUserGallery &&
+            document.selectFirst("userpage-nav-header, .userpage-nav-header, #userpage-header") != null &&
+            document.select("p, td, div, span").any { isEmptyGalleryMessage(it.text()) }
+        if (explicitMessage || emptyUserGallery) {
+            return Paged(emptyList())
+        }
+        if (gallery != null && gallery.selectFirst("a[href]:has(img), $GALLERY_ITEMS") == null) {
+            return Paged(emptyList(), findNextUrl(document, baseUrl))
+        }
+        throw ParserDriftException("No readable gallery found")
+    }
+
+    private fun isEmptyGalleryMessage(text: String): Boolean =
+        text.length <= 160 && EMPTY_GALLERY.containsMatchIn(text)
+
+    fun parseProfilePreview(html: String, baseUrl: String): Paged<SubmissionCard> {
+        val document = Jsoup.parse(html, baseUrl)
+        val owner = USER_PATH.matchEntire(faPath(baseUrl, BASE_URL).orEmpty())?.groupValues?.get(1)
+        val cards = document.select("#gallery-latest-submissions, .userpage-submissions, #gallery-gallery")
+            .filter { it.closest(FAVORITES_SECTION) == null }
+            .flatMap { section ->
+                section.select("$GALLERY_ITEMS, $GALLERY_IMAGE_LINKS")
+                    .filter { it.closest(FAVORITES_SECTION) == null }
+                    .filter { item ->
+                        val author = authorLink(item.closest(GALLERY_ITEMS) ?: item)?.attr("href")?.let { faPath(it, baseUrl) }
+                            ?.let(USER_PATH::matchEntire)?.groupValues?.get(1)
+                        owner == null || author == null || author.equals(owner, true)
+                    }
+                    .mapNotNull { parseCard(it, baseUrl) }
+            }.distinctBy { it.id }
+        return Paged(cards.take(12))
+    }
+
+    fun parseSubmission(html: String, id: String, baseUrl: String): SubmissionDetail {
+        val document = Jsoup.parse(html, baseUrl)
+        val image = document.selectFirst(
+            "#submissionImg, #submission-image, img.submission-image, .submission-area a[href*=/art/] img",
+        )
+        val audio = document.selectFirst(".submission-area audio, .submission-content audio")
+        val video = document.selectFirst(".submission-area video, .submission-content video")
+        val story = document.selectFirst(
+            ".submission-area .story, .submission-area .text, #submission_text, " +
+                ".submission-content .story, #submission-story, .submission-story-body",
+        )
+        val description = document.selectFirst(
+            ".submission-description-text, #submission-description, .submission-description .user-submitted-links, " +
+                ".submission-content .submission-description, .submission-description",
+        )
+        val title = document.selectFirst(
+            ".submission-title h2, .submission-title h1, h1.submission-title, h2.submission-title, " +
+                ".classic-submission-title, #submission-title",
+        )?.text()?.takeIf(String::isNotBlank)
+            ?: document.selectFirst(".submission-title")?.ownText()?.takeIf(String::isNotBlank)
+            ?: document.selectFirst("meta[property=og:title]")?.attr("content")?.takeIf {
+                it.isNotBlank() && listOf(image, description, story, audio, video).any { element -> element != null }
+            }?.substringBeforeLast(" by ")
+            ?: throw ParserDriftException("Submission title missing")
+
+        val artist = document.selectFirst(
+            ".submission-description-artist, .submission-artist, .submission-author, #submission_author",
+        )
+        val authorLink = artist?.selectFirst("a.c-usernameBlock__userName[href], a.c-usernameBlockSimple__userName[href]")
+            ?.takeIf { USER_PATH.matches(faPath(it.attr("href"), baseUrl).orEmpty()) }
+            ?: authorLink(artist) ?: authorLink(document.selectFirst(".submission-title"))
+            ?: authorLink(document.selectFirst(".submission-id-sub-container, .submission-header"))
+        val player = audio ?: video
+        val mediaUrl = absolute(
+            image?.firstAttr("data-fullview-src", "data-full-src", "src", "data-src")
+                ?: player?.firstAttr("src", "data-src")
+                ?: player?.selectFirst("source[src]")?.attr("src"),
+            baseUrl,
+        )
+        val previewUrl = absolute(image?.firstAttr("data-preview-src", "src", "data-src"), baseUrl)
+        val download = document.selectFirst("a[download], .download a[href], a.download[href], #download-button[href]")
+            ?: document.select("a[href]").firstOrNull { it.text().equals("Download", true) }
+        val favoritePath = Regex("/(fav|unfav)/${Regex.escape(id)}/?")
+        fun favoriteAction(raw: String): String? =
+            absolute(raw, baseUrl).takeIf { faPath(it, baseUrl)?.matches(favoritePath) == true }
+
+        val options = document.selectFirst("#submission-options")
+        fun favoriteLink(scope: Element) = scope.select("a[href], button[data-url]")
+            .firstNotNullOfOrNull { element -> favoriteAction(element.firstAttr("href", "data-url").orEmpty()) }
+        val favoriteUrl = options?.let(::favoriteLink) ?: favoriteLink(document)
+        val favoriteForm = if (favoriteUrl == null) document.select("form[action]").firstNotNullOfOrNull { form ->
+            val action = favoriteAction(form.attr("action")) ?: return@firstNotNullOfOrNull null
+            val fields = form.select("input[type=hidden][name]:not([disabled])")
+                .map { FormField(it.attr("name"), it.attr("value")) }
+            when {
+                form.attr("method").equals("post", true) -> FavoriteForm(action, fields)
+                else -> null
+            }
+        } else null
+        val form = document.selectFirst(
+            "#add_comment_form, #comment-form, form[action*=/comment/], form:has(textarea[name=reply])",
+        )
+        val commentAction = form?.firstAttr("action")?.let { action ->
+            absolute(action, baseUrl).takeIf {
+                form.attr("method").equals("post", true) && faPath(it, baseUrl) != null
+            }
+        }.orEmpty()
+        val fields = form?.select("input[type=hidden][name]")
+            ?.map { FormField(it.attr("name"), it.attr("value")) }.orEmpty()
+        val metadata = readLabeledValues(document.select(
+            ".submission-page-stats > div, .submission-stats > *, .submission-sidebar .info > div, " +
+                ".submission-sidebar dl dt, .submission-metadata dl dt, .submission-metadata .metadata-row, " +
+                ".submission-info tr, .submission-sidebar .stats-container > div, .submission-sidebar .info .section-body > div, " +
+                ".submission-sidebar tr, .submission-sidebar dl dt",
+        ))
+
+        val keywords = document.select(
+            ".tags-row a, .submission-tags a, #submission-tags a, .tags a[href*=/search/]",
+        ).map(Element::text).filter(String::isNotBlank).distinct()
+        val folders = document.select(
+            ".submission-sidebar a[href], .submission-content a[href*=/folder/], .folder-list a[href]",
+        ).mapNotNull {
+            val href = it.attr("href")
+            if (faPath(href, baseUrl)?.matches(FOLDER_PATH) != true || it.text().isBlank()) null
+            else SubmissionFolder(it.text(), absolute(href, baseUrl))
+        }.distinctBy { it.url }
+        val related = document.select(
+            ".mini-gallery, .submission-mini-gallery, .submission-gallery, .submission-related, " +
+                "#mini-gallery, .preview-gallery, .submission-sidebar",
+        ).flatMap { container ->
+            submissionCards(container, baseUrl) + container.select("a[href]:has(img)").mapNotNull {
+                parseCard(it, baseUrl)
+            }
+        }.filter { it.id != id }.distinctBy { it.id }.take(12)
+
+        return SubmissionDetail(
+            id = id,
+            title = title.trim(),
+            author = artist?.selectFirst(".c-usernameBlock__displayName, .c-usernameBlockSimple__displayName")
+                ?.text()?.takeIf(String::isNotBlank) ?: authorLink?.text().orEmpty(),
+            authorUrl = absolute(authorLink?.attr("href"), baseUrl),
+            authorUsername = authorLink?.attr("href")?.let { faPath(it, baseUrl) }
+                ?.let(USER_PATH::matchEntire)?.groupValues?.get(1).orEmpty(),
+            avatarUrl = avatarUrl(
+                artist?.selectFirst("img.submission-user-icon, img.avatar, img[src*=avatar], img[src*=a.furaffinity.net]"),
+                baseUrl,
+            ),
+            postedAt = dateText(artist) ?: dateText(document.selectFirst(
+                ".submission-header, .submission-id-sub-container, .submission-title",
+            )).orEmpty(),
+            descriptionHtml = sanitize(description?.html().orEmpty()),
+            rating = parseRating(document, metadata),
+            kind = when {
+                image != null -> SubmissionKind.IMAGE
+                audio != null -> SubmissionKind.AUDIO
+                video != null -> SubmissionKind.VIDEO
+                story != null -> SubmissionKind.TEXT
+                else -> SubmissionKind.OTHER
+            },
+            mediaUrl = mediaUrl,
+            previewUrl = previewUrl.ifBlank { mediaUrl },
+            downloadUrl = absolute(download?.attr("href"), baseUrl).ifBlank { mediaUrl },
+            favoriteUrl = favoriteUrl.orEmpty(),
+            isFavorite = faPath(favoriteUrl ?: favoriteForm?.action, baseUrl)?.startsWith("/unfav/") == true,
+            favoriteForm = favoriteForm,
+            views = metadataValue(metadata, "Views"),
+            commentCount = metadataValue(metadata, "Comments"),
+            favoriteCount = metadataValue(metadata, "Favorites", "Favourites").ifBlank {
+                document.selectFirst(".submission-page-stats > div:nth-child(3) > div:first-child")
+                    ?.text()?.takeIf { it.matches(STAT_NUMBER) }.orEmpty()
+            },
+            comments = parseComments(document, baseUrl),
+            commentAction = commentAction,
+            commentFields = fields,
+            metadata = metadata.filterNot { it.label.lowercase() in SUBMISSION_STAT_LABELS },
+            keywords = keywords,
+            folders = folders,
+            related = related,
+            mediaHtml = sanitize(story?.html().orEmpty()),
+        )
+    }
+
+    fun parseUser(html: String, username: String, baseUrl: String): UserProfile {
+        val document = Jsoup.parse(html, baseUrl)
+        val routeUser = username.ifBlank {
+            USER_PATH.matchEntire(faPath(baseUrl, BASE_URL).orEmpty())?.groupValues?.get(1).orEmpty()
+        }
+        if (routeUser.isBlank()) throw ParserDriftException("User identity missing")
+        val header = document.selectFirst(
+            "userpage-nav-header, .userpage-nav-header, .userpage-header, #userpage-header, " +
+                ".userpage-flex-item.username, #user-profile-header, .username-block, .userpage-user-header",
+        )
+        val profileBody = document.selectFirst(
+            ".userpage-profile .user-submitted-links, #userpage-profile .user-submitted-links, " +
+                "#userpage-profile, .userpage-profile, #user-profile .user-submitted-links, #userpage .user-submitted-links",
+        )
+        if (header == null && profileBody == null) throw ParserDriftException("User profile structure missing")
+        val avatar = header?.selectFirst(
+            "userpage-nav-avatar img, .userpage-nav-avatar img, img.avatar, img.user-icon, " +
+                "img.userpage-avatar, img[src*=avatar], img[data-src*=avatar]",
+        ) ?: document.selectFirst(
+            "userpage-nav-avatar img, .userpage-nav-avatar img, .user-profile-avatar img, " +
+                ".userpage-avatar img, img.userpage-avatar, img.user-icon, #userpage .avatar img",
+        )
+        val banner = document.selectFirst(".userpage-banner img, #userpage-banner img, .user-banner img")
+        val message = document.select("a[href]").firstOrNull {
+            val path = faPath(it.attr("href"), baseUrl)
+            path == "/newpm/" || path?.startsWith("/newpm/" + routeUser + "/") == true
+        }
+        val watch = document.select("a[href]").firstOrNull {
+            faPath(it.attr("href"), baseUrl)?.matches(WATCH_PATH) == true
+        }
+        val stats = readLabeledValues(document.select(
+            ".userpage-stats li, .user-stats li, .userpage-stats > div, .userpage-stats-container .stat, " +
+                ".userpage-stats-container > div, #user-stats li",
+        ))
+        val contacts = document.select(
+            ".userpage-contact a[href], #user-contacts a[href], .user-contacts a[href], .contacts a[href]",
+        ).mapNotNull {
+            val url = absolute(it.attr("href"), baseUrl)
+            val label = it.text().ifBlank { it.firstAttr("title", "aria-label").orEmpty() }
+            if (url.isBlank() || label.isBlank()) null else ProfileLink(label, url)
+        }.distinctBy { it.url }
+        val explicitDate = document.selectFirst(".user-join-date, .userpage-registered")
+        val registration = header?.selectFirst(".user-title .popup_date, .user-title time")
+            ?: explicitDate?.selectFirst(".popup_date, time") ?: explicitDate
+            ?: header?.selectFirst("time[datetime]")
+        val joinedAt = registration?.firstAttr("data-time", "data-timestamp")?.toLongOrNull()
+            ?.takeIf { it in 1..253402300799 }
+            ?: registration?.firstAttr("datetime")?.let { date ->
+                runCatching { java.time.Instant.parse(date).epochSecond }.getOrNull()
+            }
+        val registrationDate = registration?.firstAttr("title", "datetime")
+            ?: registration?.text()?.takeIf(String::isNotBlank)
+        return UserProfile(
+            username = routeUser,
+            displayName = header?.selectFirst(
+                "a.c-usernameBlock__displayName, .c-usernameBlockSimple__displayName, .username, h1",
+            )?.text().orEmpty().ifBlank { header?.ownText().orEmpty().ifBlank { routeUser } },
+            avatarUrl = avatarUrl(avatar, baseUrl),
+            bannerUrl = absolute(banner?.firstAttr("src", "data-src"), baseUrl),
+            title = document.selectFirst(".user-title, .userpage-user-title")?.let { node ->
+                node.clone().apply { select(".popup_date, time").remove() }.text().trim(' ', '|')
+            }.orEmpty(),
+            profileHtml = sanitize(profileBody?.html().orEmpty()),
+            joinDate = registrationDate.orEmpty(),
+            joinedAtEpochSeconds = joinedAt,
+            views = metadataValue(stats, "Views", "Pageviews"),
+            submissions = metadataValue(stats, "Submissions"),
+            favorites = metadataValue(stats, "Favorites", "Favourites"),
+            watching = metadataValue(stats, "Watching"),
+            watchedBy = metadataValue(stats, "Watchers"),
+            watchUrl = absolute(watch?.attr("href"), baseUrl),
+            isWatched = faPath(watch?.attr("href"), baseUrl)?.startsWith("/unwatch/") == true,
+            contacts = contacts,
+            commissionStatus = document.selectFirst(".userpage-commission-status, .commission-status, #commission-status")
+                ?.text().orEmpty(),
+            messageUrl = absolute(message?.attr("href"), baseUrl),
+        )
+    }
+
+    fun parseJournal(html: String, id: String, baseUrl: String): JournalDetail {
+        val document = Jsoup.parse(html, baseUrl)
+        val title = document.selectFirst(".journal-title, .journal-header h2, #journal-title")
+            ?.text()?.trim()
+            ?: document.title().substringBefore("--").trim()
+        val authorLink = document.selectFirst(".journal-title a[href^=/user/], .journal-header a[href^=/user/]")
+        val body = document.selectFirst(".journal-content, .journal-body, .user-submitted-links")
+            ?: throw ParserDriftException("Journal body missing")
+        return JournalDetail(
+            id = id,
+            title = title,
+            author = authorLink?.text().orEmpty(),
+            authorUrl = absolute(authorLink?.attr("href"), baseUrl),
+            avatarUrl = absolute(document.selectFirst(".journal-header img.avatar")?.attr("src"), baseUrl),
+            postedAt = document.selectFirst(".journal-header .popup_date")?.attr("title").orEmpty(),
+            bodyHtml = sanitize(body.html()),
+            comments = parseComments(document, baseUrl),
+        )
+    }
+
+    fun parseNotifications(html: String, baseUrl: String): List<NotificationItem> {
+        val document = Jsoup.parse(html, baseUrl)
+        val links = document.select(
+            ".notification-list a[href], .message-center a[href], #messages a[href], " +
+                ".section-body a[href^=/view/], .section-body a[href^=/journal/], " +
+                ".section-body a[href^=/user/]",
+        )
+        return links.mapNotNull { link ->
+            val href = absolute(link.attr("href"), baseUrl)
+            val title = link.text().trim().ifBlank {
+                link.attr("title").trim()
+            }
+            if (href.isBlank() || title.isBlank()) return@mapNotNull null
+            val kind = when {
+                href.contains("/view/") -> "submission"
+                href.contains("/journal/") -> "journal"
+                href.contains("/user/") -> "shout"
+                else -> "activity"
+            }
+            NotificationItem(
+                id = href.hashCode().toUInt().toString(16),
+                title = title,
+                summary = link.closest("li, article, div")?.text()?.trim().orEmpty(),
+                url = href,
+                kind = kind,
+            )
+        }.distinctBy { it.url }.take(100)
+    }
+
+    fun parseNotes(html: String, baseUrl: String): List<NoteItem> {
+        val document = Jsoup.parse(html, baseUrl)
+        return document.select("a[href*=/msg/pms/]").mapNotNull { link ->
+            val href = absolute(link.attr("href"), baseUrl)
+            val id = Regex("""/msg/pms/(\d+)""").find(href)?.groupValues?.getOrNull(1)
+                ?: return@mapNotNull null
+            val container = link.closest("li, article, .note, .message") ?: link
+            NoteItem(
+                id = id,
+                subject = link.text().trim().ifBlank { container.text().trim() },
+                sender = container.selectFirst("a[href^=/user/]")?.text().orEmpty(),
+                preview = container.text().trim().take(240),
+                url = href,
+            )
+        }.distinctBy { it.id }
+    }
+
+    fun parseAccount(html: String, baseUrl: String): SessionState.LoggedIn? {
+        val document = Jsoup.parse(html, baseUrl)
+        val navLinks = document.select("#my-username a[href], a#my-username[href], #my-userpage a[href]")
+        val avatar = document.selectFirst(
+            "img.loggedin_user_avatar, .loggedin_user_avatar img, #my-username img, #my-userpage img",
+        )
+        val username = (listOfNotNull(avatar?.closest("a[href]")) + navLinks).firstNotNullOfOrNull {
+            USER_PATH.matchEntire(faPath(it.attr("href"), baseUrl).orEmpty())?.groupValues?.get(1)
+        } ?: avatar?.firstAttr("data-username", "alt")?.takeIf { USER_NAME.matches(it) && it != "Guest" }
+            ?: return null
+        val name = document.selectFirst(
+            "#my-username .c-usernameBlock__displayName, #my-username .c-usernameBlockSimple__displayName, " +
+                "a#my-username.c-usernameBlock__displayName",
+        )?.text().orEmpty()
+        return SessionState.LoggedIn(username, avatarUrl(avatar, baseUrl), name)
+    }
+
+    fun parseCurrentUsername(html: String): String? = parseAccount(html, BASE_URL)?.username
+
+    fun isLoginPage(html: String): Boolean = isLoginPage(Jsoup.parse(html))
+
+    fun isLoginPage(document: Document): Boolean =
+        document.selectFirst("form[action*=/login], input[name=loginname], input[name=pass]") != null ||
+            document.title().contains("Login", ignoreCase = true)
+
+    fun isNoticePage(document: Document): Boolean =
+        document.selectFirst(".error, .notice, .message, .section-header h2")?.text()
+            ?.let { text ->
+                listOf("error", "notice", "not found", "disabled").any { text.contains(it, true) }
+            } == true
+
+    fun sanitize(html: String): String {
+        val safelist = Safelist.relaxed()
+            .addTags("span", "div", "br", "p", "blockquote", "del", "s", "center")
+            .addAttributes("a", "href", "title")
+            .addAttributes("img", "src", "alt", "title")
+            .addProtocols("a", "href", "http", "https")
+            .addProtocols("img", "src", "http", "https")
+        return Jsoup.clean(html, "https://www.furaffinity.net/", safelist)
+    }
+
+    private fun submissionCards(scope: Element, baseUrl: String): List<SubmissionCard> =
+        scope.select("$GALLERY_ITEMS, $GALLERY_IMAGE_LINKS")
+            .mapNotNull { parseCard(it, baseUrl) }.distinctBy { it.id }
+
+    private fun parseCard(container: Element, baseUrl: String): SubmissionCard? {
+        val links = if (container.normalName() == "a") listOf(container) else container.select("a[href]")
+        val link = links.firstOrNull { submissionId(it.attr("href"), baseUrl) != null } ?: return null
+        val id = submissionId(link.attr("href"), baseUrl) ?: return null
+        val image = link.selectFirst("img") ?: container.selectFirst("img")
+        val caption = container.selectFirst("figcaption a[href*=/view/], .submission-title, .gallery-item-title")
+        val title = caption?.firstAttr("title") ?: caption?.text()?.takeIf(String::isNotBlank)
+            ?: link.firstAttr("title", "aria-label") ?: image?.firstAttr("alt", "title") ?: link.text()
+        if (title.isBlank() && image == null) return null
+        val item = container.closest(GALLERY_ITEMS) ?: container
+        val classes = listOf(item, link, image).filterNotNull()
+            .flatMap { it.classNames() }.map(String::lowercase).toSet()
+        val dataRating = item.firstAttr("data-rating") ?: link.firstAttr("data-rating")
+        val tags = listOf(item, link, image).filterNotNull().flatMap { element ->
+            listOf("data-tags", "data-keywords")
+                .map(element::attr)
+        }.flatMap { it.split(',', ';', '|', ' ') }
+            .plus(item.select(".tags a, .keywords a, [rel=tag]").map(Element::text))
+            .map(String::trim).filter(String::isNotBlank).distinct()
+        val width = image?.attr("width")?.toIntOrNull()?.takeIf { it > 0 }
+        val height = image?.attr("height")?.toIntOrNull()?.takeIf { it > 0 }
+        val ratio = image?.firstAttr("data-aspect-ratio", "data-aspect")?.toFloatOrNull()
+            ?: if (width != null && height != null) width.toFloat() / height else null
+        return SubmissionCard(
+            id = id,
+            title = title,
+            author = authorLink(container)?.text().orEmpty(),
+            rating = when {
+                dataRating.equals("adult", true) || "r-adult" in classes ||
+                    item.selectFirst(".r-adult, .c-contentRating--adult") != null -> ContentRating.ADULT
+                dataRating.equals("mature", true) || "r-mature" in classes ||
+                    item.selectFirst(".r-mature, .c-contentRating--mature") != null -> ContentRating.MATURE
+                else -> ContentRating.GENERAL
+            },
+            kind = when {
+                "t-text" in classes -> SubmissionKind.TEXT
+                "t-audio" in classes -> SubmissionKind.AUDIO
+                "t-video" in classes -> SubmissionKind.VIDEO
+                image != null -> SubmissionKind.IMAGE
+                else -> SubmissionKind.OTHER
+            },
+            thumbnailUrl = absolute(image?.firstAttr("data-src", "data-original", "src"), baseUrl),
+            pageUrl = absolute(link.attr("href"), baseUrl),
+            thumbnailAspectRatio = ratio?.takeIf { it.isFinite() }?.coerceIn(0.1f, 10f),
+            tags = tags,
+            category = (item.firstAttr("data-category", "data-cat") ?: link.firstAttr("data-category", "data-cat")).orEmpty(),
+            species = (item.firstAttr("data-species") ?: link.firstAttr("data-species")).orEmpty(),
+            gender = (item.firstAttr("data-gender") ?: link.firstAttr("data-gender")).orEmpty(),
+            type = (item.firstAttr("data-type", "data-atype") ?: link.firstAttr("data-type", "data-atype")).orEmpty(),
+        )
+    }
+
+    private fun submissionId(url: String, baseUrl: String): String? =
+        SUBMISSION_PATH.matchEntire(faPath(url, baseUrl).orEmpty())?.groupValues?.get(1)
+
+    private fun authorLink(element: Element?): Element? = element?.select("a[href]")?.firstOrNull {
+        faPath(it.attr("href"), BASE_URL)?.matches(USER_PATH) == true && it.text().isNotBlank()
+    } ?: element?.selectFirst("a[href^=/user/]")
+
+    private fun dateText(container: Element?): String? {
+        val date = container?.selectFirst(".popup_date, time, .submission-date, .date") ?: return null
+        return date.firstAttr("title", "datetime") ?: date.text().takeIf(String::isNotBlank)
+    }
+
+    private fun parseComments(document: Document, baseUrl: String): List<CommentItem> {
+        val comments = document.select(
+            "#comments-submission .comment, .comments-list .comment, " +
+                ".comment-list .comment, article.comment",
+        )
+        return comments.mapIndexedNotNull { index, comment ->
+            val authorLink = comment.selectFirst("a[href^=/user/]") ?: return@mapIndexedNotNull null
+            val body = comment.selectFirst(
+                ".comment-user-text, .comment-text, .message, .user-submitted-links",
+            ) ?: return@mapIndexedNotNull null
+            CommentItem(
+                id = comment.attr("data-comment-id").ifBlank {
+                    comment.id().removePrefix("cid:").ifBlank { "comment-$index" }
+                },
+                author = authorLink.text().trim(),
+                avatarUrl = absolute(comment.selectFirst("img.avatar")?.attr("src"), baseUrl),
+                postedAt = comment.selectFirst(".comment-date, .popup_date")?.text().orEmpty(),
+                bodyHtml = sanitize(body.html()),
+                depth = comment.parents().count { it.hasClass("comment") },
+            )
+        }
+    }
+
+    private fun parseRating(document: Document, metadata: List<SubmissionMetadata>): ContentRating {
+        val rating = metadataValue(metadata, "Rating")
+        return when {
+            rating.equals("Adult", true) ||
+                document.selectFirst(".c-contentRating--adult, .submission-rating.r-adult") != null -> ContentRating.ADULT
+            rating.equals("Mature", true) ||
+                document.selectFirst(".c-contentRating--mature, .submission-rating.r-mature") != null -> ContentRating.MATURE
+            else -> ContentRating.GENERAL
+        }
+    }
+
+    private fun findNextUrl(document: Document, baseUrl: String): String? {
+        val link = document.selectFirst(
+            "a[rel=next], a.next, .pagination a:containsOwn(Next), .navigation-links a:containsOwn(Next), " +
+                ".pagination a[aria-label^=Next], a[title^=Next Page]",
+        )
+        link?.firstAttr("href")?.let { if (faPath(it, baseUrl) != null) return absolute(it, baseUrl) }
+
+        val form = document.select("form").firstOrNull { candidate ->
+            (candidate.attr("method").isBlank() || candidate.attr("method").equals("get", true)) &&
+                candidate.select("button, input[type=submit]").any {
+                    it.text().contains("Next", true) || it.attr("value").contains("Next", true)
+                }
+        } ?: return null
+        val action = absolute(form.attr("action").ifBlank { baseUrl }, baseUrl).substringBefore('#')
+        if (faPath(action, baseUrl) == null) return null
+        val params = form.select("input[name]:not([disabled]):not([type=submit])").joinToString("&") {
+            java.net.URLEncoder.encode(it.attr("name"), "UTF-8") + "=" +
+                java.net.URLEncoder.encode(it.attr("value"), "UTF-8")
+        }
+        if (params.isBlank()) return action
+        return if ('?' in action) "$action&$params" else "$action?$params"
+    }
+
+    private fun readLabeledValues(items: List<Element>): List<SubmissionMetadata> =
+        items.mapNotNull { item ->
+            val labelNode = item.selectFirst(".highlight, .label, .stat-label, th, .metadata-label, b")
+            val label = if (item.normalName() == "dt") item.text() else {
+                labelNode?.text() ?: item.firstAttr("data-label", "title")
+            }
+            val name = label?.trim()?.trimEnd(':') ?: return@mapNotNull null
+            val value = when {
+                item.normalName() == "dt" -> item.nextElementSibling()?.takeIf { it.normalName() == "dd" }?.text()
+                labelNode != null -> item.selectFirst(".value, .stat-value, .metadata-value, td, strong")
+                    ?.takeIf { it != labelNode }?.text() ?: item.text().replaceFirst(labelNode.text(), "").trimStart(':', ' ')
+                else -> item.selectFirst(".value, .stat-value, div, strong, span")?.text() ?: item.text()
+            }.orEmpty().trim()
+            if (name.isBlank() || value.isBlank() || name == value) null else SubmissionMetadata(name, value)
+        }.distinctBy { it.label.lowercase() }
+
+    private fun metadataValue(items: List<SubmissionMetadata>, vararg labels: String): String =
+        items.firstOrNull { item -> labels.any { it.equals(item.label, true) } }?.value.orEmpty()
+
+    private fun Element.firstAttr(vararg names: String): String? =
+        names.firstNotNullOfOrNull { name -> attr(name).trim().takeIf(String::isNotBlank) }
+
+    private fun avatarUrl(image: Element?, baseUrl: String): String {
+        if (image == null) return ""
+        val responsive = image.firstAttr("srcset")?.substringBefore(',')?.trim()?.substringBefore(' ')
+        return listOf(image.firstAttr("data-src", "data-original"), image.firstAttr("src"), responsive)
+            .firstNotNullOfOrNull { raw ->
+                absolute(raw, baseUrl).takeIf {
+                    it.isNotBlank() && isFaHost(URI(it).host)
+                }
+            }.orEmpty()
+    }
+
+    private fun absolute(value: String?, baseUrl: String): String {
+        if (value.isNullOrBlank()) return ""
+        return runCatching {
+            val base = URI(baseUrl)
+            val reference = value.trim().replace(" ", "%20")
+            val uri = if (reference.startsWith("?")) {
+                URI(base.toString().substringBefore('#').substringBefore('?') + reference)
+            } else base.resolve(reference)
+            val safeUri = if (uri.scheme.equals("http", true) && isFaHost(uri.host)) {
+                URI("https:" + uri.toString().substringAfter(':'))
+            } else uri
+            safeUri.takeIf {
+                it.host != null && it.userInfo == null &&
+                    (it.scheme.equals("https", true) || it.scheme.equals("http", true))
+            }?.toString().orEmpty()
+        }.getOrDefault("")
+    }
+
+    private fun faPath(value: String?, baseUrl: String): String? = runCatching {
+        val uri = URI(absolute(value, baseUrl))
+        uri.path.takeIf {
+            uri.scheme.equals("https", true) &&
+                (uri.host.equals("www.furaffinity.net", true) || uri.host.equals("furaffinity.net", true)) &&
+                (uri.port == -1 || uri.port == 443)
+        }
+    }.getOrNull()
+
+    private fun isFaHost(host: String?): Boolean =
+        host.equals("furaffinity.net", true) || host?.endsWith(".furaffinity.net", true) == true
+
+    private companion object {
+        val FILTER_FIELDS = mapOf(
+            FilterField.TYPE to setOf("atype", "type", "art-type"),
+            FilterField.CATEGORY to setOf("cat", "category"),
+            FilterField.SPECIES to setOf("species"),
+            FilterField.GENDER to setOf("gender", "gender[]"),
+        )
+        val ANY_FILTER = Regex("(?:all|any)(?: (?:categories|types|species|genders))?", RegexOption.IGNORE_CASE)
+        const val BASE_URL = "https://www.furaffinity.net/"
+        const val GALLERY_CONTAINERS = "section.gallery, #gallery-gallery, #gallery-scraps, #gallery-favorites, " +
+            ".gallery, #search-results, #gallery-browse, #gallery-frontpage-submissions, #gallery-frontpage-writing"
+        const val GALLERY_ITEMS = "[id^=sid-], [data-submission-id], .gallery-item, .gallery-container .thumbnail"
+        const val GALLERY_IMAGE_LINKS =
+            "section.gallery a[href]:has(img), .gallery a[href]:has(img), #search-results a[href]:has(img), " +
+                ".gallery-container a[href]:has(img), #gallery-gallery a[href]:has(img), " +
+                "#gallery-scraps a[href]:has(img), #gallery-favorites a[href]:has(img), " +
+                ".featured-submission a[href]:has(img), #gallery-latest-submissions a[href]:has(img)"
+        val SUBMISSION_PATH = Regex("/(?:view|full)/([0-9]+)/?")
+        val USER_NAME = Regex("[A-Za-z0-9_~.-]+")
+        val USER_PATH = Regex("/user/([^/]+)/?")
+        val USER_GALLERY_PATH = Regex("/(?:gallery|scraps|favorites)/[^/]+(?:/folder/[^/]+)?/?")
+        const val FAVORITES_SECTION = "[id*=favorite], [class*=favorites], [id*=favourites], [class*=favourites]"
+        val STAT_NUMBER = Regex("[0-9][0-9,. ]*")
+        val WATCH_PATH = Regex("/(?:watch|unwatch)/[^/]+/?")
+        val FOLDER_PATH = Regex("/gallery/[^/]+/folder/[0-9]+(?:/[^/]+)?/?")
+        val EMPTY_GALLERY = Regex(
+            "(?:no|zero)\\s+(?:(?:new|recent|matching)\\s+)?(?:submissions?|results?|artworks?|favorites?|scraps?|items?)" +
+                "|nothing to (?:show|display)|(?:gallery|favorites?|scraps?) (?:is )?empty",
+            RegexOption.IGNORE_CASE,
+        )
+        val SUBMISSION_STAT_LABELS = setOf("views", "comments", "favorites", "favourites", "rating")
+    }
+}

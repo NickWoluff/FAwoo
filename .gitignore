@@ -1,0 +1,30 @@
+# Gradle、Kotlin 与本机 IDE 状态
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+
+# 构建、安装包及设备验证产物
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+/artifacts/
+*.apk
+*.aab
+*.apks
+*.hprof
+
+# 本地签名与环境配置
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+.env
+.env.*
+!.env.example
+
+# 系统生成文件
+.DS_Store
+Thumbs.db

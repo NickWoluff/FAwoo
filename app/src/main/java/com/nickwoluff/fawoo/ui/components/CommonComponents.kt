@@ -1,0 +1,539 @@
+package com.nickwoluff.fawoo.ui.components
+
+import android.text.Html
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
+import com.nickwoluff.fawoo.R
+import com.nickwoluff.fawoo.data.model.AppError
+import com.nickwoluff.fawoo.data.model.ContentRating
+import com.nickwoluff.fawoo.data.model.Paged
+import com.nickwoluff.fawoo.data.model.SubmissionCard
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun FilledActionIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    FilledTonalIconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), content = content)
+}
+
+@Composable
+fun AccountNames(
+    username: String,
+    displayName: String,
+    modifier: Modifier = Modifier,
+    centered: Boolean = false,
+    placeholder: String = "",
+    compact: Boolean = false,
+) {
+    val name = displayName.trim().takeUnless { it.equals(username, ignoreCase = true) }.orEmpty()
+    val handle = username.takeIf(String::isNotBlank)?.let { "@$it" }
+    Column(modifier, horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+        Text(
+            text = name.ifBlank { handle ?: placeholder },
+            style = when {
+                compact -> MaterialTheme.typography.labelLarge
+                centered -> MaterialTheme.typography.titleMedium
+                else -> MaterialTheme.typography.titleLarge
+            },
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        )
+        if (name.isNotBlank() && handle != null) Text(
+            text = handle,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        )
+    }
+}
+
+@Composable
+fun UserAvatar(url: String, size: Dp, modifier: Modifier = Modifier) {
+    val frame = modifier.size(size).clip(CircleShape)
+    if (url.isBlank()) {
+        Icon(Icons.Filled.AccountCircle, null, frame)
+    } else {
+        SubcomposeAsyncImage(
+            model = url,
+            contentDescription = null,
+            modifier = frame,
+            contentScale = ContentScale.Crop,
+            loading = { Icon(Icons.Filled.AccountCircle, null, Modifier.fillMaxSize()) },
+            error = { Icon(Icons.Filled.AccountCircle, null, Modifier.fillMaxSize()) },
+            success = { SubcomposeAsyncImageContent() },
+        )
+    }
+}
+
+@Composable
+fun SubmissionGrid(
+    page: Paged<SubmissionCard>,
+    onSubmissionClick: (SubmissionCard) -> Unit,
+    modifier: Modifier = Modifier,
+    onLoadMore: (() -> Unit)? = null,
+    loadingMore: Boolean = false,
+    header: (LazyGridScope.() -> Unit)? = null,
+    showTitles: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+) {
+    val gridState = rememberLazyGridState()
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 156.dp),
+        modifier = modifier.fillMaxSize(),
+        state = gridState,
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        header?.invoke(this)
+        items(page.items.distinctBy { it.id }, key = { it.id }) { submission ->
+            SubmissionGridCard(
+                submission = submission,
+                onClick = { onSubmissionClick(submission) },
+                modifier = Modifier.animateItem(),
+                showTitles = showTitles,
+            )
+        }
+        if (page.nextUrl != null && onLoadMore != null) {
+            fullSpan {
+                PaginationControl(loadingMore, onLoadMore)
+            }
+        }
+    }
+}
+
+fun LazyGridScope.fullSpan(content: @Composable () -> Unit) {
+    item(span = { GridItemSpan(maxLineSpan) }) { content() }
+}
+
+@Composable
+fun SubmissionMasonry(
+    page: Paged<SubmissionCard>,
+    onSubmissionClick: (SubmissionCard) -> Unit,
+    modifier: Modifier = Modifier,
+    onLoadMore: (() -> Unit)? = null,
+    loadingMore: Boolean = false,
+    showTitles: Boolean = false,
+    header: (@Composable () -> Unit)? = null,
+) {
+    LazyVerticalStaggeredGrid(
+        columns = StaggeredGridCells.Fixed(2),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalItemSpacing = 8.dp,
+    ) {
+        if (header != null) item(span = StaggeredGridItemSpan.FullLine) { header() }
+        items(page.items.distinctBy { it.id }, key = { it.id }) { submission ->
+            var aspect by remember(submission.thumbnailUrl, submission.thumbnailAspectRatio) {
+                mutableStateOf(submission.thumbnailAspectRatio ?: 1f)
+            }
+            Card(
+                onClick = { onSubmissionClick(submission) },
+                modifier = Modifier.animateItem(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                if (submission.thumbnailUrl.isBlank()) {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(aspect),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Collections,
+                            contentDescription = submission.title.takeIf { !showTitles },
+                        )
+                    }
+                } else AsyncImage(
+                    model = submission.thumbnailUrl,
+                    contentDescription = if (showTitles) submission.author.ifBlank { null }
+                    else listOf(submission.title, submission.author).filter(String::isNotBlank).joinToString(", "),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
+                    contentScale = ContentScale.Fit,
+                    onSuccess = { state ->
+                        val drawable = state.result.drawable
+                        if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                            aspect = (drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight)
+                                .coerceIn(0.1f, 10f)
+                        }
+                    },
+                )
+                if (showTitles && submission.title.isNotBlank()) {
+                    Text(
+                        submission.title,
+                        Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (page.nextUrl != null && onLoadMore != null) {
+            item(span = StaggeredGridItemSpan.FullLine) {
+                PaginationControl(loadingMore, onLoadMore)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PaginationControl(loading: Boolean, onLoadMore: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        if (loading) LoadingIndicator()
+        else OutlinedButton(onClick = onLoadMore) {
+            Text(stringResource(R.string.more))
+        }
+    }
+}
+
+@Composable
+fun SubmissionGridCard(
+    submission: SubmissionCard,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showTitles: Boolean = true,
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
+    ) {
+        Box {
+            if (submission.thumbnailUrl.isNotBlank()) {
+                AsyncImage(
+                    model = submission.thumbnailUrl,
+                    contentDescription = submission.title.takeUnless { showTitles },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.333f),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.333f),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = submission.kind.name.lowercase()
+                                .replaceFirstChar { it.uppercase() },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            RatingBadge(
+                rating = submission.rating,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            )
+        }
+        if (showTitles || submission.author.isNotBlank()) Column(
+            modifier = Modifier
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (showTitles) Text(
+                text = submission.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (submission.author.isNotBlank()) {
+                Text(
+                    text = submission.author,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun RatingBadge(rating: ContentRating, modifier: Modifier = Modifier) {
+    val (container, content) = when (rating) {
+        ContentRating.GENERAL -> MaterialTheme.colorScheme.tertiaryContainer to
+            MaterialTheme.colorScheme.onTertiaryContainer
+        ContentRating.MATURE -> MaterialTheme.colorScheme.secondaryContainer to
+            MaterialTheme.colorScheme.onSecondaryContainer
+        ContentRating.ADULT -> MaterialTheme.colorScheme.errorContainer to
+            MaterialTheme.colorScheme.onErrorContainer
+    }
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = container,
+        contentColor = content,
+    ) {
+        Text(
+            text = when (rating) {
+                ContentRating.GENERAL -> "G"
+                ContentRating.MATURE -> "M"
+                ContentRating.ADULT -> "A"
+            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun LoadingPane(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        LoadingIndicator()
+    }
+}
+
+@Composable
+fun EmptyPane(
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+fun ErrorPane(
+    error: AppError,
+    onRetry: () -> Unit,
+    onLogin: () -> Unit,
+    onVerify: (String) -> Unit,
+    onOpenWeb: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val title = when (error) {
+        AppError.Offline -> stringResource(R.string.offline_title)
+        AppError.SessionExpired -> stringResource(R.string.session_expired_title)
+        is AppError.ChallengeRequired -> stringResource(R.string.challenge_title)
+        is AppError.ParserChanged -> stringResource(R.string.parser_error_title)
+        is AppError.Network -> stringResource(R.string.network_error_title)
+        is AppError.Unknown -> stringResource(R.string.retry_later)
+    }
+    val message = when (error) {
+        AppError.Offline -> stringResource(R.string.offline_message)
+        AppError.SessionExpired -> stringResource(R.string.session_expired_message)
+        is AppError.ChallengeRequired -> stringResource(R.string.challenge_message)
+        is AppError.ParserChanged -> stringResource(R.string.parser_error_message)
+        is AppError.Network -> stringResource(R.string.network_error_message)
+        is AppError.Unknown -> stringResource(R.string.network_error_message)
+    }
+    val (containerColor, contentColor) = when (error) {
+        AppError.Offline -> MaterialTheme.colorScheme.errorContainer to
+            MaterialTheme.colorScheme.onErrorContainer
+        AppError.SessionExpired -> MaterialTheme.colorScheme.primaryContainer to
+            MaterialTheme.colorScheme.onPrimaryContainer
+        is AppError.ChallengeRequired -> MaterialTheme.colorScheme.primaryContainer to
+            MaterialTheme.colorScheme.onPrimaryContainer
+        is AppError.ParserChanged -> MaterialTheme.colorScheme.secondaryContainer to
+            MaterialTheme.colorScheme.onSecondaryContainer
+        is AppError.Network -> MaterialTheme.colorScheme.secondaryContainer to
+            MaterialTheme.colorScheme.onSecondaryContainer
+        is AppError.Unknown -> MaterialTheme.colorScheme.errorContainer to
+            MaterialTheme.colorScheme.onErrorContainer
+    }
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(20.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = containerColor,
+                contentColor = contentColor,
+            ) {
+                Icon(
+                    imageVector = when (error) {
+                        AppError.Offline -> Icons.Filled.WifiOff
+                        is AppError.ChallengeRequired -> Icons.Filled.Security
+                        else -> Icons.Filled.OpenInBrowser
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (error) {
+                    AppError.SessionExpired -> Button(onClick = onLogin) {
+                        Text(stringResource(R.string.action_login))
+                    }
+                    is AppError.ChallengeRequired -> {
+                        Button(onClick = { onVerify(error.url) }) {
+                            Text(stringResource(R.string.action_verify))
+                        }
+                        OutlinedButton(onClick = { onOpenWeb(error.url) }) {
+                            Text(stringResource(R.string.action_open_web))
+                        }
+                    }
+                    is AppError.ParserChanged -> OutlinedButton(onClick = { onOpenWeb(error.url) }) {
+                        Text(stringResource(R.string.action_open_web))
+                    }
+                    is AppError.Network -> {
+                        Button(onClick = onRetry) {
+                            Text(stringResource(R.string.action_retry))
+                        }
+                        OutlinedButton(onClick = { onOpenWeb("https://www.furaffinity.net/") }) {
+                            Text(stringResource(R.string.action_open_web))
+                        }
+                    }
+                    else -> Button(onClick = onRetry) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_retry))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LoginPrompt(
+    onLogin: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(20.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Icon(
+                    Icons.Filled.Security,
+                    contentDescription = null,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+            Text(stringResource(R.string.login_required_title), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.login_required_message),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = onLogin) {
+                Text(stringResource(R.string.action_login))
+            }
+        }
+    }
+}
+
+@Composable
+fun RichHtmlText(html: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var text by remember(html) { mutableStateOf("") }
+    LaunchedEffect(html) {
+        text = Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT).toString().trim()
+    }
+    if (text.isNotBlank()) {
+        Text(
+            text = text,
+            modifier = modifier,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
+}

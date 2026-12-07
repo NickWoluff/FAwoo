@@ -1,0 +1,670 @@
+package com.nickwoluff.fawoo.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navOptions
+import androidx.navigation.toRoute
+import com.nickwoluff.fawoo.R
+import com.nickwoluff.fawoo.data.network.UpdateResult
+import com.nickwoluff.fawoo.ui.screens.UpdateDialog
+import com.nickwoluff.fawoo.SettingsActivity
+import com.nickwoluff.fawoo.auth.FaWebActivity
+import com.nickwoluff.fawoo.data.model.LoadState
+import com.nickwoluff.fawoo.data.model.ProfileTab
+import com.nickwoluff.fawoo.data.model.ProfileUiState
+import com.nickwoluff.fawoo.data.model.SessionState
+import com.nickwoluff.fawoo.ui.components.AccountNames
+import com.nickwoluff.fawoo.ui.components.FeedOptionsContent
+import com.nickwoluff.fawoo.ui.components.OptionsDrawer
+import com.nickwoluff.fawoo.ui.components.UserAvatar
+import com.nickwoluff.fawoo.ui.navigation.Route
+import com.nickwoluff.fawoo.ui.navigation.openInBrowser
+import com.nickwoluff.fawoo.ui.screens.AccountManagementScreen
+import com.nickwoluff.fawoo.ui.screens.BrowseScreen
+import com.nickwoluff.fawoo.ui.screens.FavoritesScreen
+import com.nickwoluff.fawoo.ui.screens.HomeScreen
+import com.nickwoluff.fawoo.ui.screens.InboxScreen
+import com.nickwoluff.fawoo.ui.screens.JournalScreen
+import com.nickwoluff.fawoo.ui.screens.ProfileScreen
+import com.nickwoluff.fawoo.ui.screens.SubmissionScreen
+import com.nickwoluff.fawoo.ui.screens.WatchScreen
+import com.nickwoluff.fawoo.ui.theme.FawTheme
+import kotlinx.coroutines.launch
+
+private data class TopDestination(
+    val route: Route,
+    val label: Int,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+)
+
+private val topDestinations = listOf(
+    TopDestination(Route.Home, R.string.nav_home, Icons.Filled.Home),
+    TopDestination(Route.Browse, R.string.nav_browse, Icons.Filled.Search),
+    TopDestination(Route.Watch, R.string.nav_watch, Icons.Filled.Visibility),
+    TopDestination(Route.Inbox, R.string.nav_inbox, Icons.Filled.Email),
+    TopDestination(Route.Favorites, R.string.favorites_tab, Icons.Filled.Favorite),
+    TopDestination(Route.Manage, R.string.account_manage, Icons.Filled.ManageAccounts),
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun FawApp(
+    viewModel: FawViewModel,
+    initialUri: Uri?,
+    openInbox: Boolean,
+    onInboxRequestConsumed: () -> Unit,
+    onUriRequestConsumed: () -> Unit,
+    updateState: UpdateState,
+    onDismissUpdate: () -> Unit,
+) {
+    val theme by viewModel.theme.collectAsStateWithLifecycle()
+    val options by viewModel.feedOptions.collectAsStateWithLifecycle()
+    val submissionTitles by viewModel.submissionTitles.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val signingOut by viewModel.signingOut.collectAsStateWithLifecycle()
+    var showOptions by rememberSaveable { mutableStateOf(false) }
+    var confirmLogout by rememberSaveable { mutableStateOf(false) }
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val ownProfile by viewModel.profile.collectAsStateWithLifecycle()
+    val home by viewModel.home.collectAsStateWithLifecycle()
+    val browse by viewModel.browse.collectAsStateWithLifecycle()
+    val watch by viewModel.watch.collectAsStateWithLifecycle()
+    val inbox by viewModel.inbox.collectAsStateWithLifecycle()
+    val navController = rememberNavController()
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val downloadStartedText = stringResource(R.string.download_started)
+    val downloadCompleteText = stringResource(R.string.download_complete)
+    val downloadFailedText = stringResource(R.string.download_failed)
+    val commentPostedText = stringResource(R.string.action_comment)
+    val actionFailedText = stringResource(R.string.retry_later)
+
+    val loginLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.loginCompleted(result.data?.getStringExtra(FaWebActivity.EXTRA_RESULT_USERNAME))
+        }
+    }
+    val verifyLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            navController.currentBackStackEntry?.savedStateHandle?.set(RETRY_AFTER_VERIFICATION, true)
+        }
+    }
+    val login: () -> Unit = { if (!signingOut) loginLauncher.launch(FaWebActivity.loginIntent(context)) }
+    val verify: (String) -> Unit = { if (!signingOut) verifyLauncher.launch(FaWebActivity.verifyIntent(context, it)) }
+    val accountWeb: (String) -> Unit = { if (!signingOut) context.startActivity(FaWebActivity.pageIntent(context, it)) }
+    val openSettings = { context.startActivity(Intent(context, SettingsActivity::class.java)) }
+    val openWeb: (String) -> Unit = context::openInBrowser
+    val openFaLink: (String) -> Unit = { url ->
+        val route = routeFromUri(Uri.parse(url))
+        if (route != null) navController.navigate(route) else openWeb(url)
+    }
+
+    LaunchedEffect(theme.language) { viewModel.applyLanguage(theme.language) }
+    LaunchedEffect(openInbox) {
+        if (openInbox) {
+            navigateTop(navController, Route.Inbox)
+            onInboxRequestConsumed()
+        }
+    }
+    LaunchedEffect(initialUri) {
+        initialUri?.let {
+            routeFromUri(it)?.let { route -> navController.navigate(route) }
+            onUriRequestConsumed()
+        }
+    }
+    val eventMessage by rememberUpdatedState<(AppEvent) -> String> { event ->
+        when (event) {
+            AppEvent.DownloadStarted -> downloadStartedText
+            AppEvent.DownloadCompleted -> downloadCompleteText
+            AppEvent.DownloadFailed -> downloadFailedText
+            AppEvent.CommentPosted -> commentPostedText
+            AppEvent.ActionFailed -> actionFailedText
+        }
+    }
+    LaunchedEffect(viewModel, snackbar) {
+        viewModel.events.collect { snackbar.showSnackbar(eventMessage(it)) }
+    }
+
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val isHome = currentEntry?.destination?.hasRoute<Route.Home>() != false
+    val filterCatalog by viewModel.filterCatalog.collectAsStateWithLifecycle()
+    val visibleHome = remember(home, options, filterCatalog) { options.applyTo(home, filterCatalog) }
+    val visibleBrowse = remember(browse, options, filterCatalog) { options.applyTo(browse, filterCatalog) }
+    val visibleWatch = remember(watch, options, filterCatalog) { options.applyTo(watch, filterCatalog) }
+    LaunchedEffect(showOptions, session is SessionState.LoggedIn) {
+        if (showOptions) viewModel.loadFilterCatalog()
+    }
+    val openOptions: () -> Unit = { showOptions = true }
+    FawTheme(theme) {
+        val motionScheme = MaterialTheme.motionScheme
+        val defaultSpatialInt = motionScheme.defaultSpatialSpec<IntOffset>()
+        val defaultSpatialFloat = motionScheme.defaultSpatialSpec<Float>()
+        val defaultEffects = motionScheme.defaultEffectsSpec<Float>()
+        val fastSpatialInt = motionScheme.fastSpatialSpec<IntOffset>()
+        val fastSpatialFloat = motionScheme.fastSpatialSpec<Float>()
+        val fastEffects = motionScheme.fastEffectsSpec<Float>()
+        AppShell(
+            navController = navController,
+            session = session,
+            profile = ownProfile,
+            onLoadAccount = { viewModel.loadProfile() },
+            onSettings = openSettings,
+            snackbar = snackbar,
+        ) { modifier, onOpenMenu ->
+            NavHost(
+                navController = navController,
+                startDestination = Route.Home,
+                modifier = modifier,
+                enterTransition = {
+                    if (isRootTransition(initialState, targetState)) {
+                        fadeIn(defaultEffects)
+                    } else {
+                        fadeIn(defaultEffects) +
+                            slideInHorizontally(defaultSpatialInt) { it / 12 } +
+                            scaleIn(defaultSpatialFloat, initialScale = 0.985f)
+                    }
+                },
+                exitTransition = {
+                    if (isRootTransition(initialState, targetState)) {
+                        fadeOut(fastEffects)
+                    } else {
+                        fadeOut(fastEffects) +
+                            slideOutHorizontally(fastSpatialInt) { -it / 16 } +
+                            scaleOut(fastSpatialFloat, targetScale = 0.99f)
+                    }
+                },
+                popEnterTransition = {
+                    if (isRootTransition(initialState, targetState)) {
+                        fadeIn(defaultEffects)
+                    } else {
+                        fadeIn(defaultEffects) +
+                            slideInHorizontally(defaultSpatialInt) { -it / 12 } +
+                            scaleIn(defaultSpatialFloat, initialScale = 0.985f)
+                    }
+                },
+                popExitTransition = {
+                    if (isRootTransition(initialState, targetState)) {
+                        fadeOut(fastEffects)
+                    } else {
+                        fadeOut(fastEffects) +
+                            slideOutHorizontally(fastSpatialInt) { it / 16 } +
+                            scaleOut(fastSpatialFloat, targetScale = 0.99f)
+                    }
+                },
+            ) {
+                composable<Route.Home> { entry ->
+                    RetryAfterVerification(entry) { viewModel.loadHome(true) }
+                    HomeScreen(
+                        state = visibleHome,
+                        showTitles = submissionTitles ?: false,
+                        onLoad = viewModel::loadHome,
+                        onLoadMore = viewModel::loadMoreHome,
+                        onOpenMenu = onOpenMenu,
+                        onOptions = openOptions,
+                        onLogin = login,
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                        onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                    )
+                }
+                composable<Route.Browse> { entry ->
+                    RetryAfterVerification(entry) { viewModel.retrySearch() }
+                    BrowseScreen(
+                        state = visibleBrowse,
+                        showTitles = submissionTitles ?: true,
+                        onSearch = viewModel::search,
+                        onLoadMore = viewModel::loadMoreBrowse,
+                        onOpenMenu = onOpenMenu,
+                        onOptions = openOptions,
+                        onLogin = login,
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                        onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                    )
+                }
+                composable<Route.Watch> { entry ->
+                    RetryAfterVerification(entry) { viewModel.loadWatch(true) }
+                    WatchScreen(
+                        state = visibleWatch,
+                        showTitles = submissionTitles ?: true,
+                        session = session,
+                        onLoad = viewModel::loadWatch,
+                        onLoadMore = viewModel::loadMoreWatch,
+                        onOpenMenu = onOpenMenu,
+                        onOptions = openOptions,
+                        onLogin = login,
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                        onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                    )
+                }
+                composable<Route.Inbox> { entry ->
+                    RetryAfterVerification(entry) { viewModel.loadInbox(true) }
+                    InboxScreen(
+                        state = inbox,
+                        session = session,
+                        onLoad = viewModel::loadInbox,
+                        onOpenMenu = onOpenMenu,
+                        onOptions = openOptions,
+                        onLogin = login,
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                    )
+                }
+                composable<Route.Me> { entry ->
+                    RetryAfterVerification(entry) { viewModel.loadProfile(null, force = true) }
+                    val profile by viewModel.profile.collectAsStateWithLifecycle()
+                    val profileFeed by viewModel.profileFeed.collectAsStateWithLifecycle()
+                    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+                    ProfileScreen(
+                        state = profile,
+                        feed = profileFeed,
+                        session = session,
+                        ownProfile = true,
+                        selectedTab = selectedTab,
+                        onLoad = { viewModel.loadProfile(null, force = it) },
+                        onTabSelected = viewModel::selectProfileTab,
+                        onLoadMore = viewModel::loadMoreProfile,
+                        onOpenMenu = onOpenMenu,
+                        onLogin = login,
+                        onLogout = { confirmLogout = true },
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                        onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                        onJournal = { navController.navigate(Route.Journal(it)) },
+                        onToggleWatch = viewModel::toggleWatch,
+                        showTitles = submissionTitles ?: true,
+                        onShowTitles = viewModel::setSubmissionTitles,
+                        onMessage = accountWeb,
+                    )
+                }
+                composable<Route.Favorites> { entry ->
+                    RetryAfterVerification(entry) { viewModel.loadFavorites(true) }
+                    FavoritesScreen(
+                        state = favorites,
+                        showTitles = submissionTitles ?: true,
+                        session = session,
+                        onLoad = viewModel::loadFavorites,
+                        onLoadMore = viewModel::loadMoreFavorites,
+                        onOpenMenu = onOpenMenu,
+                        onOptions = openOptions,
+                        onLogin = login,
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                        onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                    )
+                }
+                composable<Route.Manage> {
+                    AccountManagementScreen(session, onOpenMenu, openOptions, login, accountWeb)
+                }
+                composable<Route.Settings> {
+                    LaunchedEffect(Unit) {
+                        navController.popBackStack()
+                        openSettings()
+                    }
+                }
+                composable<Route.Submission> { entry ->
+                    val route = entry.toRoute<Route.Submission>()
+                    val pageModel = hiltViewModel<FawViewModel>()
+                    val detail by pageModel.detail.collectAsStateWithLifecycle()
+                    LaunchedEffect(pageModel) {
+                        pageModel.events.collect { snackbar.showSnackbar(eventMessage(it)) }
+                    }
+                    RetryAfterVerification(entry) { pageModel.openSubmission(route.id) }
+                    SubmissionScreen(
+                        id = route.id,
+                        state = detail,
+                        onLoad = { id, force -> pageModel.openSubmission(id, force) },
+                        onBack = { navController.popBackStack() },
+                        onFavorite = pageModel::toggleFavorite,
+                        onFavoriteWeb = accountWeb,
+                        onDownload = viewModel::download,
+                        onPostComment = pageModel::postComment,
+                        onAuthor = { navController.navigate(Route.User(it)) },
+                        onAuthorGallery = { navController.navigate(Route.User(it, ProfileTab.GALLERY)) },
+                        onFaLink = openFaLink,
+                        onRelatedSubmission = { navController.navigate(Route.Submission(it.id)) },
+                        showTitles = submissionTitles ?: true,
+                        signedIn = session is SessionState.LoggedIn,
+                        onLogin = login,
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                    )
+                }
+                composable<Route.User> { entry ->
+                    val route = entry.toRoute<Route.User>()
+                    val pageModel = hiltViewModel<FawViewModel>()
+                    LaunchedEffect(pageModel, route.username, route.initialTab, route.folder) {
+                        pageModel.loadProfile(route.username, false, route.initialTab, route.folder)
+                    }
+                    val profile by pageModel.profile.collectAsStateWithLifecycle()
+                    val profileFeed by pageModel.profileFeed.collectAsStateWithLifecycle()
+                    LaunchedEffect(pageModel) {
+                        pageModel.events.collect { snackbar.showSnackbar(eventMessage(it)) }
+                    }
+                    val selectedTab by pageModel.selectedTab.collectAsStateWithLifecycle()
+                    val loadProfile: (Boolean) -> Unit = { force ->
+                        pageModel.loadProfile(route.username, force, route.initialTab, route.folder)
+                    }
+                    RetryAfterVerification(entry) { loadProfile(true) }
+                    ProfileScreen(
+                        state = profile,
+                        feed = profileFeed,
+                        session = session,
+                        username = route.username,
+                        ownProfile = false,
+                        onBack = { navController.popBackStack() },
+                        selectedTab = selectedTab,
+                        onLoad = loadProfile,
+                        onTabSelected = pageModel::selectProfileTab,
+                        onLoadMore = pageModel::loadMoreProfile,
+                        onLogin = login,
+                        onLogout = { confirmLogout = true },
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                        onSubmission = { navController.navigate(Route.Submission(it.id)) },
+                        onJournal = { navController.navigate(Route.Journal(it)) },
+                        onToggleWatch = pageModel::toggleWatch,
+                        showTitles = submissionTitles ?: true,
+                        onShowTitles = viewModel::setSubmissionTitles,
+                        onMessage = accountWeb,
+                    )
+                }
+                composable<Route.Journal> { entry ->
+                    val route = entry.toRoute<Route.Journal>()
+                    val pageModel = hiltViewModel<FawViewModel>()
+                    val journal by pageModel.journal.collectAsStateWithLifecycle()
+                    RetryAfterVerification(entry) { pageModel.openJournal(route.id) }
+                    JournalScreen(
+                        id = route.id,
+                        state = journal,
+                        onLoad = { id, force -> pageModel.openJournal(id, force) },
+                        onBack = { navController.popBackStack() },
+                        onLogin = login,
+                        onVerify = verify,
+                        onOpenWeb = openWeb,
+                    )
+                }
+            }
+        }
+
+        OptionsDrawer(showOptions, onDismiss = { showOptions = false }) {
+            FeedOptionsContent(
+                value = options,
+                onChange = viewModel::setFeedOptions,
+                showTitles = submissionTitles ?: !isHome,
+                onShowTitles = viewModel::setSubmissionTitles,
+                catalog = filterCatalog,
+            )
+        }
+        (updateState.result as? UpdateResult.Available)?.let { update ->
+            UpdateDialog(update, onDismissUpdate)
+        }
+        if (confirmLogout) {
+            AlertDialog(
+                onDismissRequest = { confirmLogout = false },
+                title = { Text(stringResource(R.string.action_logout)) },
+                text = { Text(stringResource(R.string.logout_confirm)) },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { confirmLogout = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        confirmLogout = false
+                        viewModel.logout()
+                    }) { Text(stringResource(R.string.action_logout)) }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppShell(
+    navController: NavHostController,
+    session: SessionState,
+    profile: ProfileUiState,
+    onLoadAccount: () -> Unit,
+    onSettings: () -> Unit,
+    snackbar: SnackbarHostState,
+    content: @Composable (Modifier, () -> Unit) -> Unit,
+) {
+    val backStack by navController.currentBackStackEntryAsState()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val selectedRoute = backStack?.destination
+    val username = (session as? SessionState.LoggedIn)?.username.orEmpty()
+    val account = (profile.loadState as? LoadState.Ready)?.value?.profile
+        ?.takeIf { session is SessionState.LoggedIn && it.username.equals(username, ignoreCase = true) }
+    LaunchedEffect(drawerState.targetValue, session) {
+        if (drawerState.targetValue == DrawerValue.Open && session is SessionState.LoggedIn) onLoadAccount()
+    }
+    val openDestination: (Route) -> Unit = { route ->
+        scope.launch {
+            drawerState.close()
+            if (selectedRoute?.hasRoute(route::class) != true) navigateTop(navController, route)
+        }
+    }
+    val openSettingsFromDrawer: () -> Unit = {
+        scope.launch {
+            drawerState.close()
+            onSettings()
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerState = drawerState,
+                modifier = Modifier.widthIn(max = 280.dp).fillMaxWidth(0.8f),
+            ) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.height(12.dp))
+                    val avatarUrl = account?.avatarUrl.orEmpty().ifBlank {
+                        (session as? SessionState.LoggedIn)?.avatarUrl.orEmpty()
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable(role = Role.Button) { openDestination(Route.Me) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        UserAvatar(avatarUrl, size = 56.dp)
+                        AccountNames(
+                            username = username,
+                            displayName = account?.displayName.orEmpty().takeUnless { it.equals(username, true) }
+                                .orEmpty().ifBlank { (session as? SessionState.LoggedIn)?.displayName.orEmpty() },
+                            centered = true,
+                            placeholder = stringResource(R.string.nav_me),
+                        )
+                        if (session !is SessionState.LoggedIn) {
+                            Text(
+                                stringResource(R.string.drawer_guest_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(Modifier.padding(horizontal = 28.dp))
+                    Spacer(Modifier.height(8.dp))
+                    topDestinations.forEach { destination ->
+                        val label = stringResource(destination.label)
+                        NavigationDrawerItem(
+                            label = { Text(label) },
+                            selected = selectedRoute?.hasRoute(destination.route::class) == true,
+                            onClick = { openDestination(destination.route) },
+                            icon = { Icon(destination.icon, contentDescription = null) },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 28.dp))
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.action_settings)) },
+                    selected = false,
+                    onClick = openSettingsFromDrawer,
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        },
+    ) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            content(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                scope.launch { drawerState.open() }
+            }
+        }
+    }
+}
+
+
+private fun isRootTransition(from: NavBackStackEntry, to: NavBackStackEntry): Boolean {
+    fun isRoot(entry: NavBackStackEntry) = entry.destination.hasRoute<Route.Me>() ||
+        topDestinations.any { entry.destination.hasRoute(it.route::class) }
+    return isRoot(from) && isRoot(to)
+}
+
+private const val RETRY_AFTER_VERIFICATION = "retry_after_verification"
+
+@Composable
+private fun RetryAfterVerification(entry: NavBackStackEntry, onRetry: () -> Unit) {
+    val retryFlow = remember(entry) {
+        entry.savedStateHandle.getStateFlow(RETRY_AFTER_VERIFICATION, false)
+    }
+    val retry by retryFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(retry) {
+        if (retry) {
+            entry.savedStateHandle[RETRY_AFTER_VERIFICATION] = false
+            onRetry()
+        }
+    }
+}
+
+private fun navigateTop(navController: NavHostController, route: Route) {
+    navController.navigate(
+        route,
+        navOptions {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        },
+    )
+}
+
+private fun routeFromUri(uri: Uri): Route? {
+    val segments = when {
+        uri.scheme == "fawoo" -> listOfNotNull(uri.host) + uri.pathSegments
+        uri.scheme == "https" && uri.host in setOf("furaffinity.net", "www.furaffinity.net") &&
+            (uri.port == -1 || uri.port == 443) && uri.userInfo == null -> uri.pathSegments
+        else -> return null
+    }
+    val section = segments.getOrNull(0) ?: return null
+    val value = segments.getOrNull(1) ?: return null
+    return when (section) {
+        "view", "full" -> value.takeIf { it.all(Char::isDigit) }?.let { Route.Submission(it) }
+        "journal" -> value.takeIf { it.all(Char::isDigit) }?.let { Route.Journal(it) }
+        "msg" -> Route.Inbox.takeIf { value == "pms" && segments.size == 2 }
+        "user", "gallery", "scraps", "favorites", "journals" -> {
+            if (!value.matches(Regex("[A-Za-z0-9_~.-]+")) || value == "." || value == "..") return null
+            val tab = when (section) {
+                "gallery" -> ProfileTab.GALLERY
+                "scraps" -> ProfileTab.SCRAPS
+                "favorites" -> ProfileTab.FAVORITES
+                "journals" -> ProfileTab.JOURNALS
+                else -> ProfileTab.ABOUT
+            }
+            val folder = if (section == "gallery" && segments.getOrNull(2) == "folder") {
+                segments.getOrNull(3)?.takeIf { it.all(Char::isDigit) } ?: return null
+            } else null
+            Route.User(value, tab, folder)
+        }
+        else -> null
+    }
+}
