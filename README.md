@@ -4,9 +4,7 @@
 ![Material 3 Expressive](https://img.shields.io/badge/Material-3%20Expressive-6750A4?style=flat-square)
 ![Latest Release](https://img.shields.io/github/v/release/NickWoluff/FAwoo?style=flat-square&color=brightgreen)
 
-FAwoo 是一款非官方 Fur Affinity Android 客户端，采用 Kotlin、Jetpack Compose 与 Material 3 Expressive 构建。它提供适合手机浏览的作品瀑布流、用户资料、关注列表和官方网页登录。
-
-FAwoo 与 Fur Affinity 及其运营方没有隶属、合作或授权关系。
+FAwoo 是一款第三方 Fur Affinity Android 客户端，采用 Kotlin、Jetpack Compose 与 Material 3 Expressive 构建。它提供适合手机浏览的作品瀑布流、用户资料、关注列表和官方网页登录。
 
 ## ✨ 核心功能
 
