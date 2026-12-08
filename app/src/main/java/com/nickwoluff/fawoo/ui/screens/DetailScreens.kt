@@ -56,7 +56,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.CenterAlignedTopAppBar
+import com.nickwoluff.fawoo.ui.components.FawTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +88,7 @@ import com.nickwoluff.fawoo.data.model.SubmissionCard
 import com.nickwoluff.fawoo.data.model.SubmissionKind
 import com.nickwoluff.fawoo.ui.components.SubmissionGridCard
 import com.nickwoluff.fawoo.ui.components.AccountNames
+import com.nickwoluff.fawoo.ui.components.Nickname
 import com.nickwoluff.fawoo.ui.components.UserAvatar
 import com.nickwoluff.fawoo.ui.components.ErrorPane
 import com.nickwoluff.fawoo.ui.components.LoadingPane
@@ -148,7 +149,7 @@ fun SubmissionScreen(
     var showComments by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+            FawTopAppBar(
                 title = { Text(stringResource(R.string.submission_title)) },
                 navigationIcon = {
                     FilledActionIconButton(onClick = onBack) {
@@ -209,7 +210,10 @@ fun SubmissionScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         UserAvatar(detail.avatarUrl, size = 36.dp)
-                                        AccountNames(detail.authorUsername, detail.author, compact = true)
+                                        AccountNames(
+                                            detail.authorUsername, detail.author, compact = true,
+                                            hasFaPlus = detail.authorHasFaPlus,
+                                        )
                                     }
                                 }
                                 if (author != null) {
@@ -470,6 +474,7 @@ private fun CommentCard(comment: CommentItem) {
                 if (comment.avatarUrl.isNotBlank()) {
                     AsyncImage(
                         model = comment.avatarUrl,
+                        imageLoader = com.nickwoluff.fawoo.FawApplication.instance.cacheStorage.avatarLoader,
                         contentDescription = null,
                         modifier = Modifier.size(36.dp),
                         contentScale = ContentScale.Crop,
@@ -477,7 +482,7 @@ private fun CommentCard(comment: CommentItem) {
                     Spacer(Modifier.width(10.dp))
                 }
                 Column {
-                    Text(comment.author, style = MaterialTheme.typography.titleSmall)
+                    Nickname(comment.author, comment.authorHasFaPlus, MaterialTheme.typography.titleSmall)
                     if (comment.postedAt.isNotBlank()) {
                         Text(
                             comment.postedAt,
@@ -570,7 +575,7 @@ fun JournalScreen(
     LaunchedEffect(id) { onLoad(id, false) }
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+            FawTopAppBar(
                 title = { Text(stringResource(R.string.journals_tab)) },
                 navigationIcon = {
                     FilledActionIconButton(onClick = onBack) {
@@ -599,9 +604,9 @@ fun JournalScreen(
             ) {
                 item {
                     Text(load.value.title, style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        listOf(load.value.author, load.value.postedAt).filter { it.isNotBlank() }.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
+                    Nickname(load.value.author, load.value.authorHasFaPlus, MaterialTheme.typography.bodySmall)
+                    if (load.value.postedAt.isNotBlank()) Text(
+                        load.value.postedAt, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

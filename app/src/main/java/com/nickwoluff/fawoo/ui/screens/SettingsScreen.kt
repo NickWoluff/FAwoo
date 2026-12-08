@@ -3,7 +3,7 @@ package com.nickwoluff.fawoo.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import android.text.format.Formatter
+import androidx.compose.foundation.Image
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -35,9 +35,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
@@ -52,7 +52,6 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.SwipeLeft
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -70,9 +69,8 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.CenterAlignedTopAppBar
+import com.nickwoluff.fawoo.ui.components.FawTopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,9 +89,16 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -113,6 +118,7 @@ import com.nickwoluff.fawoo.data.preferences.ThemePreferences
 import com.nickwoluff.fawoo.ui.components.MenuOption
 import com.nickwoluff.fawoo.ui.components.SelectionMenu
 import com.nickwoluff.fawoo.ui.navigation.openInBrowser
+import com.nickwoluff.fawoo.data.network.PROJECT_URL
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -125,34 +131,15 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     onLanguage: (AppLanguage) -> Unit,
     onNotifications: (Boolean) -> Unit,
-    onClearCache: suspend () -> Unit,
-    readCacheSize: suspend () -> Long = { 0L },
+    onOpenStorage: () -> Unit,
 ) {
     val context = LocalContext.current
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val cacheClearedText = stringResource(R.string.cache_cleared)
-    val cacheFailedText = stringResource(R.string.retry_later)
-    var clearingCache by remember { mutableStateOf(false) }
-    var confirmClearCache by rememberSaveable { mutableStateOf(false) }
-    var cacheSize by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(clearingCache) {
-        if (!clearingCache) {
-            cacheSize = try {
-                readCacheSize()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) onNotifications(true)
     }
-    SettingsPage(R.string.settings_title, onBack, snackbar) {
+    SettingsPage(R.string.settings_title, onBack) {
         SettingsSection(stringResource(R.string.theme_title)) {
             SettingsActionRow(
                 leadingIcon = Icons.Filled.Palette,
@@ -200,10 +187,9 @@ fun SettingsScreen(
         SettingsSection(stringResource(R.string.cache_title)) {
             SettingsActionRow(
                 leadingIcon = Icons.Filled.Storage,
-                title = stringResource(R.string.cache_clear),
-                enabled = !clearingCache,
-                trailing = { Text(cacheSize?.let { Formatter.formatShortFileSize(context, it) } ?: "—") },
-                onClick = { confirmClearCache = true },
+                title = stringResource(R.string.storage_management),
+                showChevron = true,
+                onClick = onOpenStorage,
             )
         }
         Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)) {
@@ -214,35 +200,6 @@ fun SettingsScreen(
                 onClick = onOpenAbout,
             )
         }
-    }
-    if (confirmClearCache) {
-            AlertDialog(
-                onDismissRequest = { confirmClearCache = false },
-                title = { Text(stringResource(R.string.cache_clear)) },
-                text = { Text(stringResource(R.string.cache_clear_confirm)) },
-                dismissButton = {
-                    TextButton(onClick = { confirmClearCache = false }) { Text(stringResource(R.string.action_cancel)) }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmClearCache = false
-                        clearingCache = true
-                        scope.launch {
-                            val message = try {
-                                onClearCache()
-                                cacheClearedText
-                            } catch (error: kotlinx.coroutines.CancellationException) {
-                                throw error
-                            } catch (_: Exception) {
-                                cacheFailedText
-                            } finally {
-                                clearingCache = false
-                            }
-                            snackbar.showSnackbar(message)
-                        }
-                    }) { Text(stringResource(R.string.action_clear)) }
-                },
-            )
     }
 }
 
@@ -326,7 +283,12 @@ fun ThemeSettingsScreen(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit, onOpenVersion: () -> Unit) {
+fun AboutScreen(
+    onBack: () -> Unit,
+    onOpenVersion: () -> Unit,
+    onOpenReferences: () -> Unit,
+    onOpenTerms: () -> Unit,
+) {
     val context = LocalContext.current
     var noticesExpanded by rememberSaveable { mutableStateOf(false) }
     val noticeVisibility = updateTransition(noticesExpanded, label = "关于页声明")
@@ -336,6 +298,17 @@ fun AboutScreen(onBack: () -> Unit, onOpenVersion: () -> Unit) {
         label = "声明箭头",
     ) { expanded -> if (expanded) 180f else 0f }
     SettingsPage(R.string.about_title, onBack) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.mipmap.ic_launcher_foreground),
+                contentDescription = null,
+                modifier = Modifier.size(180.dp),
+                contentScale = ContentScale.Fit,
+            )
+        }
         SettingsSection(stringResource(R.string.about_section_version)) {
             SettingsActionRow(
                 leadingIcon = Icons.Filled.SystemUpdate,
@@ -370,6 +343,19 @@ fun AboutScreen(onBack: () -> Unit, onOpenVersion: () -> Unit) {
                 onClick = { context.openInBrowser("https://www.furaffinity.net/") },
             )
             SettingsActionRow(
+                leadingIcon = Icons.Filled.OpenInBrowser,
+                title = stringResource(R.string.about_project_url),
+                subtitle = stringResource(R.string.about_project_star),
+                showChevron = true,
+                onClick = { context.openInBrowser(PROJECT_URL) },
+            )
+            SettingsActionRow(
+                leadingIcon = Icons.Filled.FormatQuote,
+                title = stringResource(R.string.about_references),
+                showChevron = true,
+                onClick = onOpenReferences,
+            )
+            SettingsActionRow(
                 leadingIcon = Icons.Filled.Security,
                 title = stringResource(R.string.about_notices),
                 trailing = {
@@ -383,7 +369,23 @@ fun AboutScreen(onBack: () -> Unit, onOpenVersion: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(stringResource(R.string.about_login_note))
                     Spacer(Modifier.height(8.dp))
-                    Text(stringResource(R.string.about_terms_note))
+                    val termsColor = MaterialTheme.colorScheme.primary
+                    val note = stringResource(R.string.about_terms_note)
+                    val link = stringResource(R.string.terms_title)
+                    val linkStart = note.indexOf(link)
+                    Text(buildAnnotatedString {
+                        append(note.substring(0, linkStart))
+                        withLink(LinkAnnotation.Clickable(
+                            tag = "terms",
+                            styles = TextLinkStyles(SpanStyle(
+                                color = termsColor,
+                                fontWeight = FontWeight.SemiBold,
+                                textDecoration = TextDecoration.None,
+                            )),
+                            linkInteractionListener = { onOpenTerms() },
+                        )) { append(link) }
+                        append(note.substring(linkStart + link.length))
+                    })
                 }
             }
         }
@@ -545,7 +547,7 @@ private fun Transition<Boolean>.SettingsExpansion(content: @Composable () -> Uni
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsPage(
+internal fun SettingsPage(
     title: Int,
     onBack: () -> Unit,
     snackbar: SnackbarHostState? = null,
@@ -553,7 +555,7 @@ private fun SettingsPage(
 ) {
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+            FawTopAppBar(
                 title = { Text(stringResource(title)) },
                 navigationIcon = {
                     FilledActionIconButton(onClick = onBack) {
@@ -583,7 +585,7 @@ private fun SettingsPage(
 }
 
 @Composable
-private fun SettingsSection(
+internal fun SettingsSection(
     title: String,
     content: @Composable () -> Unit,
 ) {
@@ -686,7 +688,7 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
-private fun SettingsActionRow(
+internal fun SettingsActionRow(
     leadingIcon: ImageVector? = null,
     title: String,
     subtitle: String? = null,
@@ -717,7 +719,7 @@ private fun SettingsActionRow(
 }
 
 @Composable
-private fun SettingsTextBlock(content: @Composable () -> Unit) {
+internal fun SettingsTextBlock(content: @Composable () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraSmall,

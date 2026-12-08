@@ -21,8 +21,10 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickwoluff.fawoo.data.preferences.AccentColor
@@ -31,6 +33,9 @@ import com.nickwoluff.fawoo.data.preferences.PaletteStyle
 import com.nickwoluff.fawoo.data.preferences.ThemeMode
 import com.nickwoluff.fawoo.data.preferences.ThemePreferences
 import com.nickwoluff.fawoo.ui.screens.AboutScreen
+import com.nickwoluff.fawoo.data.model.SiteNews
+import com.nickwoluff.fawoo.ui.components.SiteNewsCard
+import com.nickwoluff.fawoo.ui.screens.TermsDialog
 import com.nickwoluff.fawoo.ui.screens.ThemeSettingsScreen
 import com.nickwoluff.fawoo.ui.theme.FawTheme
 import org.junit.Assert.assertTrue
@@ -42,6 +47,27 @@ import org.junit.runner.RunWith
 class SettingsScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun siteNewsCanBeDismissedAndReplacedByNewAnnouncement() {
+        val first = SiteNews("First announcement", "https://www.furaffinity.net/journal/1/", "https://www.furaffinity.net/")
+        val second = first.copy(text = "New announcement", url = "https://www.furaffinity.net/journal/2/")
+        val news = mutableStateOf<SiteNews?>(first)
+        var opened: SiteNews? = null
+        compose.setContent {
+            FawTheme(ThemePreferences()) {
+                SiteNewsCard(news.value, onOpen = { opened = it }, onDismiss = { if (it == first) news.value = null })
+            }
+        }
+        compose.onNodeWithText(first.text).assertIsDisplayed()
+        compose.onNodeWithText(first.text).performTouchInput { click() }
+        compose.runOnIdle { assertTrue(opened == first); opened = null }
+        compose.onNodeWithText(first.text).performTouchInput { longClick() }
+        compose.onNodeWithText(first.text).assertDoesNotExist()
+        compose.runOnIdle { assertTrue(opened == null) }
+        compose.runOnIdle { news.value = second }
+        compose.onNodeWithText(second.text).assertIsDisplayed()
+    }
 
     @Test
     fun dynamicColorDefaultsOffAndCanBeEnabled() {
@@ -189,15 +215,32 @@ class SettingsScreenTest {
     @Test
     fun aboutShowsDeveloperAndExpandsNoticeOnDemand() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        compose.setContent { FawTheme { AboutScreen(onBack = {}, onOpenVersion = {}) } }
+        compose.setContent { FawTheme { AboutScreen(onBack = {}, onOpenVersion = {}, onOpenReferences = {}, onOpenTerms = {}) } }
 
         val notices = compose.onNodeWithText(context.getString(R.string.about_disclaimer))
-        compose.onNodeWithText("@NickWoluff").assertIsDisplayed()
+        compose.onNodeWithText("@NickWoluff").performScrollTo().assertIsDisplayed()
         notices.assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.about_notices)).performClick()
-        notices.assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.about_notices)).performClick()
+        val noticeRow = compose.onNodeWithText(context.getString(R.string.about_notices))
+        noticeRow.performScrollTo().performClick()
+        notices.performScrollTo().assertIsDisplayed()
+        noticeRow.performScrollTo().performClick()
         notices.assertDoesNotExist()
+    }
+
+    @Test
+    fun termsRequireAnExplicitCheckboxBeforeContinuing() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var accepted = false
+        compose.setContent {
+            FawTheme {
+                TermsDialog(saving = false, failed = false, onExit = {}) { accepted = true }
+            }
+        }
+        val continueButton = compose.onNodeWithText(context.getString(R.string.action_continue))
+        continueButton.assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.terms_agree)).performClick()
+        continueButton.assertIsEnabled().performClick()
+        compose.runOnIdle { assertTrue(accepted) }
     }
 
 }

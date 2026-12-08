@@ -19,7 +19,8 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.CenterAlignedTopAppBar
+import com.nickwoluff.fawoo.ui.components.FawTopAppBar
+import com.nickwoluff.fawoo.ui.components.Nickname
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Card
@@ -78,7 +79,7 @@ fun HomeScreen(
     val refreshState = rememberPullToRefreshState()
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+        FawTopAppBar(
                 title = { Text(stringResource(R.string.nav_home)) },
                 actions = { OptionsAction(onOptions) },
                 navigationIcon = {
@@ -157,7 +158,7 @@ fun WatchScreen(
     }
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+        FawTopAppBar(
                 title = { Text(stringResource(R.string.nav_watch)) },
                 actions = { OptionsAction(onOptions) },
                 navigationIcon = {
@@ -238,7 +239,7 @@ private fun WatchListBody(
                             leadingContent = { WatchUserAvatar(user, 44.dp, loadAvatar) },
                             supportingContent = { Text("@${user.username}") },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        ) { Text(user.displayName) }
+                        ) { Nickname(user.displayName, user.hasFaPlus) }
                     }
                 }
                 if (load.value.nextUrl != null) item {
@@ -284,7 +285,7 @@ fun BrowseScreen(
 
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+        FawTopAppBar(
                 title = { Text(stringResource(R.string.nav_browse)) },
                 actions = { OptionsAction(onOptions) },
                 navigationIcon = {
@@ -368,7 +369,7 @@ fun FavoritesScreen(
 ) {
     LaunchedEffect(session) { if (session is SessionState.LoggedIn) onLoad(false) }
     Scaffold(topBar = {
-        CenterAlignedTopAppBar(
+        FawTopAppBar(
             title = { Text(stringResource(R.string.favorites_tab)) },
             actions = { OptionsAction(onOptions) },
             navigationIcon = {

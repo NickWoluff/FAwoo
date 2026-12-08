@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="fa_plus_member">FA+ 会员</string>
+    <string name="site_news_dismiss">关闭站点公告</string>
+    <string name="submission_members_only_title">仅注册用户可见</string>
+    <string name="submission_members_only_message">作者将此作品设为仅 Fur Affinity 注册用户可见，请登录后查看。</string>
+    <string name="site_news_hint_title">关闭公告</string>
+    <string name="site_news_hint_message">长按公告卡片即可关闭这条公告。</string>
+    <string name="site_news_hint_confirm">确认</string>
+    <string name="site_news_hint_dont_show">不再提示</string>
+    <string name="site_news_dismiss_failed">暂时无法在 Fur Affinity 上关闭这条公告</string>
     <string name="app_name">FAwoo</string>
     <string name="nav_home">浏览</string>
     <string name="nav_browse">搜索</string>
@@ -64,15 +73,13 @@
     <string name="notifications_summary">约每小时检查一次 Fur Affinity</string>
     <string name="notification_permission">启用通知权限</string>
     <string name="cache_title">存储</string>
-    <string name="cache_clear">清除缓存内容</string>
     <string name="cache_cleared">缓存已清除</string>
-    <string name="cache_clear_confirm">要清除已缓存的页面和图片吗？</string>
     <string name="action_clear">清除</string>
     <string name="about_title">关于</string>
     <string name="about_version">版本 %1$s</string>
-    <string name="about_disclaimer">FAwoo 是非官方第三方客户端，仅供学习与个人使用，与 Fur Affinity 无隶属、认可或授权关系。所有作品版权归原作者所有。</string>
-    <string name="about_login_note">登录只在 Fur Affinity 官方网页完成，FAwoo 不会接触你的密码。</string>
-    <string name="about_terms_note">请在遵守 Fur Affinity 规则及当地法律的前提下使用 FAwoo，不得用于批量抓取或冒充 Fur Affinity。</string>
+    <string name="about_disclaimer">FAwoo 是一款非官方的 Fur Affinity 第三方客户端，初衷是构建简洁易用的浏览体验，仅供个人学习与技术交流使用，与 Fur Affinity 官方无任何隶属或合作关系，请勿用于商业用途。平台内所有作品版权归原作者所有，Fur Affinity 名称及商标权益归其官方所有。</string>
+    <string name="about_login_note">请在满足年龄要求、遵守 Fur Affinity 规则及当地法律法规的前提下使用 FAwoo，严禁将其用于批量抓取、恶意请求、冒充他人、内容倒卖等违规行为。因使用本应用导致的任何账号风险、法律纠纷或损失，均由使用者自行承担。请支持 Fur Affinity 官方与广大创作者。</string>
+    <string name="about_terms_note">本应用图标由尼克狼唔（@NickWoluff）独立绘制，版权归原作者所有，不包含在源代码开源协议范围内，未经许可请勿擅自复用。完整条款请查阅 FAwoo 声明与用户协议。</string>
     <string name="disclaimer_title">非官方客户端</string>
     <string name="disclaimer_body">FAwoo 是非官方第三方客户端，仅供学习与个人使用，与 Fur Affinity 无隶属或授权关系。你只在官方网页完成登录，所有作品版权归原作者所有。</string>
     <string name="rating_general">常规</string>
@@ -133,7 +140,9 @@
     <string name="developer_nick_woluff">尼克狼唔</string>
     <string name="about_project_support">项目与支持</string>
     <string name="about_fa_website">Fur Affinity 官网</string>
-    <string name="about_notices">声明与使用说明</string>
+    <string name="about_project_url">项目地址</string>
+    <string name="about_project_star">喜欢 FAwoo？欢迎到 GitHub 给项目点个 Star</string>
+    <string name="about_notices">声明</string>
     <string name="profile_overview">简介</string>
     <string name="scraps_tab">草稿</string>
     <string name="recent_submissions">近期作品</string>
@@ -148,7 +157,7 @@
     <string name="stat_ratings">评论数</string>
     <string name="stat_journals">日志数</string>
     <string name="profile_personal_details">个人资料</string>
-    <string name="profile_recent_followers">近期关注者</string>
+    <string name="profile_recent_followers">新增粉丝</string>
     <string name="profile_recently_viewed">最近观看</string>
     <string name="profile_show_more">展开</string>
     <string name="profile_show_less">收起</string>
@@ -223,4 +232,27 @@
     <string name="version_auto_disabled">仅手动检查</string>
     <string name="version_available">发现新版本 FAwoo %1$s</string>
     <string name="version_open_release">查看发布页</string>
+    <string name="storage_management">存储管理</string>
+    <string name="cache_cleanup">缓存清理</string>
+    <string name="cache_policy">自动清理规则</string>
+    <string name="cache_clear_now">立即清理</string>
+    <string name="cache_clear_kind">清理%1$s？</string>
+    <string name="cache_unlimited">不限</string>
+    <string name="cache_mib">%1$d MiB</string>
+    <string name="cache_days">%1$d 天</string>
+    <string name="cache_policy_summary">容量上限 %1$s · 保留 %2$s</string>
+    <string name="cache_policy_help">容量可设为 0–4096 MiB，保留时间可设为 0–3650 天。0 表示关闭对应限制。超过容量时优先清理最早写入的条目。</string>
+    <string name="cache_limit">容量上限（MiB）</string>
+    <string name="cache_retention">保留时间（天）</string>
+    <string name="cache_save">保存</string>
+    <string name="cache_pages">官网页面缓存</string>
+    <string name="cache_avatars">用户头像缓存</string>
+    <string name="cache_images">图片缓存</string>
+    <string name="about_references">引用</string>
+    <string name="references_intro">FAwoo 使用了以下项目的部分或全部内容，感谢开源项目及其维护者提供的组件与工具支持（排名顺序不分先后）</string>
+    <string name="references_components">使用的组件</string>
+    <string name="references_upstream_apache">上游 Apache-2.0</string>
+    <string name="terms_title">FAwoo 声明与用户协议</string>
+    <string name="terms_agree">我已知晓并同意</string>
+    <string name="terms_exit">退出应用</string>
 </resources>

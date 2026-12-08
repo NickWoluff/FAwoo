@@ -9,6 +9,7 @@ import com.nickwoluff.fawoo.data.model.FilterField
 import com.nickwoluff.fawoo.data.model.FilterMenu
 import com.nickwoluff.fawoo.data.model.SearchFilterForm
 import com.nickwoluff.fawoo.data.model.SessionState
+import com.nickwoluff.fawoo.data.model.SiteNews
 import com.nickwoluff.fawoo.data.model.JournalDetail
 import com.nickwoluff.fawoo.data.model.NoteItem
 import com.nickwoluff.fawoo.data.model.NotificationItem
@@ -34,6 +35,19 @@ class ParserDriftException(message: String) : IllegalStateException(message)
 
 @Singleton
 class FaParser @Inject constructor() {
+    fun readSiteNews(document: Document, pageUrl: String): SiteNews? {
+        if (faPath(pageUrl, BASE_URL) == null) return null
+        val banner = document.selectFirst("#news") ?: return null
+        if (banner.hasAttr("hidden") || banner.hasClass("hidden") ||
+            banner.attr("style").replace(" ", "").contains("display:none", ignoreCase = true)
+        ) return null
+        val link = banner.select("a[href]:not(#c-newsBlockDismiss)").firstOrNull {
+            val href = it.attr("href").trim()
+            href.isNotEmpty() && !href.startsWith("#") && faPath(href, pageUrl) != null && it.text().isNotBlank()
+        } ?: return null
+        return SiteNews(link.text(), absolute(link.attr("href"), pageUrl), pageUrl)
+    }
+
     fun parseFilterCatalog(html: String, baseUrl: String): Map<FilterField, FilterMenu> {
         val document = Jsoup.parse(html, baseUrl)
         return filterControls(document).mapValues { (_, control) -> FilterMenu(control.second) }
@@ -151,8 +165,8 @@ class FaParser @Inject constructor() {
     fun parseRecentWatchUsers(html: String, baseUrl: String, followers: Boolean): List<WatchUser> {
         val document = Jsoup.parse(html, baseUrl)
         val section = if (followers) ".watched-by-block" else ".is-watching-block"
-        return document.select("$section a[href]").mapNotNull { watchUser(it, baseUrl) }
-            .distinctBy { it.username.lowercase() }
+        return document.select("$section a[href]").mapNotNull { watchUser(it, baseUrl, it.parent()) }
+            .groupBy { it.username.lowercase() }.values.map(::mergeWatchUser)
     }
 
     fun parseSubmission(html: String, id: String, baseUrl: String): SubmissionDetail {
@@ -256,6 +270,7 @@ class FaParser @Inject constructor() {
             author = artist?.selectFirst(".c-usernameBlock__displayName, .c-usernameBlockSimple__displayName")
                 ?.text()?.takeIf(String::isNotBlank) ?: authorLink?.text().orEmpty(),
             authorUrl = absolute(authorLink?.attr("href"), baseUrl),
+            authorHasFaPlus = authorLink.hasFaPlus(artist),
             authorUsername = authorLink?.attr("href")?.let { faPath(it, baseUrl) }
                 ?.let(USER_PATH::matchEntire)?.groupValues?.get(1).orEmpty(),
             avatarUrl = avatarUrl(
@@ -362,6 +377,10 @@ class FaParser @Inject constructor() {
             ?: registration?.text()?.takeIf(String::isNotBlank)
         return UserProfile(
             username = routeUser,
+            hasFaPlus = header?.select("a[href]")?.filter {
+                profileUsername(it).equals(routeUser, ignoreCase = true)
+            }?.any { it.hasFaPlus(header) } == true ||
+                (header?.select("a[href]")?.none { profileUsername(it) != null } == true && header.containsFaPlus()),
             displayName = header?.selectFirst(
                 "a.c-usernameBlock__displayName, .c-usernameBlockSimple__displayName, .username, h1",
             )?.text().orEmpty().ifBlank { header?.ownText().orEmpty().ifBlank { routeUser } },
@@ -404,12 +423,9 @@ class FaParser @Inject constructor() {
         val document = Jsoup.parse(html, baseUrl)
         val rows = document.select(".watch-list-items")
         val users = rows.mapNotNull { row ->
-            val matches = row.select("a[href]").mapNotNull { watchUser(it, baseUrl) }
+            val matches = row.select("a[href]").mapNotNull { watchUser(it, baseUrl, row) }
             val user = matches.firstOrNull() ?: return@mapNotNull null
-            user.copy(
-                displayName = matches.firstOrNull { !it.displayName.equals(it.username, true) }?.displayName ?: user.displayName,
-                avatarUrl = matches.firstOrNull { it.avatarUrl.isNotBlank() }?.avatarUrl.orEmpty(),
-            )
+            mergeWatchUser(matches.filter { it.username.equals(user.username, true) })
         }.distinctBy { it.username.lowercase() }
         val empty = document.selectFirst("main, #main-window")?.text().orEmpty()
         if (users.isEmpty() && (rows.isNotEmpty() ||
@@ -430,12 +446,24 @@ class FaParser @Inject constructor() {
         return Paged(users, next.takeIf { users.isNotEmpty() })
     }
 
-    private fun watchUser(link: Element, baseUrl: String): WatchUser? {
+    private fun mergeWatchUser(matches: List<WatchUser>): WatchUser {
+        val user = matches.first()
+        return user.copy(
+            displayName = matches.firstOrNull { !it.displayName.equals(it.username, true) }?.displayName ?: user.displayName,
+            avatarUrl = matches.firstOrNull { it.avatarUrl.isNotBlank() }?.avatarUrl.orEmpty(),
+            hasFaPlus = matches.any { it.hasFaPlus },
+        )
+    }
+
+    private fun watchUser(link: Element, baseUrl: String, scope: Element?): WatchUser? {
         val path = faPath(link.attr("href"), baseUrl).orEmpty()
         val username = USER_PATH.matchEntire(path)?.groupValues?.get(1)?.takeIf(USER_NAME::matches) ?: return null
         val name = link.selectFirst(".c-usernameBlock__displayName, .c-usernameBlockSimple__displayName, .display-name")
             ?.text() ?: link.text()
-        return WatchUser(username, name.trimStart('~', ' ').ifBlank { username }, avatarUrl(link.selectFirst("img"), baseUrl))
+        return WatchUser(
+            username, name.trimStart('~', ' ').ifBlank { username },
+            avatarUrl(link.selectFirst("img"), baseUrl), link.hasFaPlus(scope),
+        )
     }
 
     private fun parseProfileStatLines(text: String): List<SubmissionMetadata> =
@@ -445,19 +473,28 @@ class FaParser @Inject constructor() {
 
     fun parseJournal(html: String, id: String, baseUrl: String): JournalDetail {
         val document = Jsoup.parse(html, baseUrl)
-        val title = document.selectFirst(".journal-title, .journal-header h2, #journal-title")
-            ?.text()?.trim()
-            ?: document.title().substringBefore("--").trim()
-        val authorLink = document.selectFirst(".journal-title a[href^=/user/], .journal-header a[href^=/user/]")
-        val body = document.selectFirst(".journal-content, .journal-body, .user-submitted-links")
+        val body = document.selectFirst(".journal-content, .journal-body")
+            ?: document.selectFirst(".user-submitted-links:not(.journal-header):not(.journal-footer)")
             ?: throw ParserDriftException("Journal body missing")
+        val section = body.closest("section")
+        val title = document.selectFirst(".journal-title, .journal-header h2, #journal-title")
+            ?.text()?.trim()?.takeIf(String::isNotBlank)
+            ?: section?.selectFirst("h3")?.text()?.takeIf(String::isNotBlank)
+            ?: document.title().substringBefore("--").trim()
+        val profile = document.selectFirst("userpage-nav-header, .userpage-nav-header")
+        val authorLink = document.selectFirst(".journal-title a[href^=/user/], .journal-header a[href^=/user/]")
+            ?: profile?.selectFirst("a.c-usernameBlock__displayName, a.c-usernameBlock__userName")
         return JournalDetail(
             id = id,
             title = title,
-            author = authorLink?.text().orEmpty(),
+            author = authorLink.nickname(),
             authorUrl = absolute(authorLink?.attr("href"), baseUrl),
-            avatarUrl = absolute(document.selectFirst(".journal-header img.avatar")?.attr("src"), baseUrl),
-            postedAt = document.selectFirst(".journal-header .popup_date")?.attr("title").orEmpty(),
+            authorHasFaPlus = authorLink.hasFaPlus(profile ?: authorLink?.parent()),
+            avatarUrl = avatarUrl(
+                document.selectFirst(".journal-header img.avatar") ?: profile?.selectFirst("userpage-nav-avatar img"),
+                baseUrl,
+            ),
+            postedAt = dateText(section) ?: dateText(document.selectFirst(".journal-header")).orEmpty(),
             bodyHtml = sanitize(body.html()),
             comments = parseComments(document, baseUrl),
         )
@@ -488,6 +525,7 @@ class FaParser @Inject constructor() {
                 summary = link.closest("li, article, div")?.text()?.trim().orEmpty(),
                 url = href,
                 kind = kind,
+                titleHasFaPlus = kind == "shout" && link.hasFaPlus(link.parent()),
             )
         }.distinctBy { it.url }.take(100)
     }
@@ -499,10 +537,12 @@ class FaParser @Inject constructor() {
             val id = Regex("""/msg/pms/(\d+)""").find(href)?.groupValues?.getOrNull(1)
                 ?: return@mapNotNull null
             val container = link.closest("li, article, .note, .message") ?: link
+            val sender = authorLink(container)
             NoteItem(
                 id = id,
                 subject = link.text().trim().ifBlank { container.text().trim() },
-                sender = container.selectFirst("a[href^=/user/]")?.text().orEmpty(),
+                sender = sender.nickname(),
+                senderHasFaPlus = sender.hasFaPlus(container),
                 preview = container.text().trim().take(240),
                 url = href,
             )
@@ -510,7 +550,10 @@ class FaParser @Inject constructor() {
     }
 
     fun parseAccount(html: String, baseUrl: String): SessionState.LoggedIn? {
-        val document = Jsoup.parse(html, baseUrl)
+        return parseAccount(Jsoup.parse(html, baseUrl), baseUrl)
+    }
+
+    fun parseAccount(document: Document, baseUrl: String): SessionState.LoggedIn? {
         val navLinks = document.select("#my-username a[href], a#my-username[href], #my-userpage a[href]")
         val avatar = document.selectFirst(
             "img.loggedin_user_avatar, .loggedin_user_avatar img, #my-username img, #my-userpage img",
@@ -523,12 +566,20 @@ class FaParser @Inject constructor() {
             "#my-username .c-usernameBlock__displayName, #my-username .c-usernameBlockSimple__displayName, " +
                 "a#my-username.c-usernameBlock__displayName",
         )?.text().orEmpty()
-        return SessionState.LoggedIn(username, avatarUrl(avatar, baseUrl), name)
+        val accountLink = navLinks.firstOrNull { profileUsername(it).equals(username, true) }
+        val accountScope = document.selectFirst("#my-username")
+        return SessionState.LoggedIn(username, avatarUrl(avatar, baseUrl), name, accountLink.hasFaPlus(accountScope))
     }
 
     fun parseCurrentUsername(html: String): String? = parseAccount(html, BASE_URL)?.username
 
     fun isLoginPage(html: String): Boolean = isLoginPage(Jsoup.parse(html))
+
+    fun isMembersOnlySubmission(document: Document): Boolean {
+        val notice = document.selectFirst("section.notice-message .redirect-message, main > .notice, main > .error")
+            ?: return false
+        return MEMBERS_ONLY_NOTICE.containsMatchIn(notice.text())
+    }
 
     fun isLoginPage(document: Document): Boolean =
         document.selectFirst("form[action*=/login], input[name=loginname], input[name=pass]") != null ||
@@ -632,7 +683,8 @@ class FaParser @Inject constructor() {
                 id = comment.attr("data-comment-id").ifBlank {
                     comment.id().removePrefix("cid:").ifBlank { "comment-$index" }
                 },
-                author = authorLink.text().trim(),
+                author = authorLink.nickname(),
+                authorHasFaPlus = authorLink.hasFaPlus(comment),
                 avatarUrl = absolute(comment.selectFirst("img.avatar")?.attr("src"), baseUrl),
                 postedAt = comment.selectFirst(".comment-date, .popup_date")?.text().orEmpty(),
                 bodyHtml = sanitize(body.html()),
@@ -747,7 +799,48 @@ class FaParser @Inject constructor() {
     private fun isFaHost(host: String?): Boolean =
         host.equals("furaffinity.net", true) || host?.endsWith(".furaffinity.net", true) == true
 
+    private fun profileUsername(link: Element): String? =
+        faPath(link.attr("href"), BASE_URL)?.let(USER_PATH::matchEntire)?.groupValues?.get(1)
+
+    private fun Element?.nickname(): String =
+        this?.closest(USERNAME_BLOCK)?.selectFirst(
+            ".c-usernameBlock__displayName, .c-usernameBlockSimple__displayName",
+        )?.text()?.takeIf(String::isNotBlank) ?: this?.text().orEmpty()
+
+    private fun Element?.hasFaPlus(scope: Element?): Boolean {
+        val link = this ?: return false
+        val username = profileUsername(link) ?: return false
+        val block = link.closest(USERNAME_BLOCK)
+        if (link.containsFaPlus() || block.containsFaPlus()) return true
+        if (scope == null || scope.select("a[href]").any {
+                profileUsername(it)?.equals(username, ignoreCase = true) == false
+            }
+        ) return false
+        return scope.select("img.faplus-icon, usericon-block-before img, usericon-block-after img").any {
+            it.closest("a[href]")?.let(::profileUsername).let { owner ->
+                (owner == null || owner.equals(username, ignoreCase = true)) && it.isFaPlusBadge()
+            }
+        }
+    }
+
+    private fun Element?.containsFaPlus(): Boolean = this?.select("img")?.any { it.isFaPlusBadge() } == true
+
+    private fun Element.isFaPlusBadge(): Boolean {
+        val url = absolute(attr("src"), BASE_URL).toHttpUrlOrNull() ?: return false
+        return url.isHttps && url.host == "d.furaffinity.net" && url.port == 443 &&
+            url.encodedPath in FA_PLUS_BADGES
+    }
+
     private companion object {
+        val MEMBERS_ONLY_NOTICE = Regex(
+            """\bthe owner of this (?:page|submission) has elected to make it available to registered users only\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        const val USERNAME_BLOCK = ".c-usernameBlock, .c-usernameBlockSimple"
+        val FA_PLUS_BADGES = setOf(
+            "/media/static/img/icons/badges/the-golden-pawb.png",
+            "/media/static/img/icons/badges/the-golden-pawb.webp",
+        )
         val FILTER_FIELDS = mapOf(
             FilterField.TYPE to setOf("atype", "arttype", "type", "art-type"),
             FilterField.CATEGORY to setOf("cat", "category"),

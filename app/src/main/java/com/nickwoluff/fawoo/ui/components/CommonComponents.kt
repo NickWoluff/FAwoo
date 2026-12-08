@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,10 +58,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
@@ -72,6 +79,26 @@ import com.nickwoluff.fawoo.data.model.SubmissionCard
 import com.nickwoluff.fawoo.data.model.WatchUser
 
 val LocalShowRatingBadges = compositionLocalOf { true }
+
+internal val StaggeredFeedPadding = 8.dp
+
+private val PetsSymbolFont = FontFamily(Font(R.font.material_symbols_pets, FontWeight.Bold))
+
+@Composable
+fun FaPlusDrawerIcon() {
+    Box(Modifier.size(24.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        Text(
+            text = "\uE91D",
+            style = TextStyle(
+                fontFamily = PetsSymbolFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = with(LocalDensity.current) { 24.dp.toSp() },
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -87,24 +114,49 @@ fun AccountNames(
     centered: Boolean = false,
     placeholder: String = "",
     compact: Boolean = false,
+    hasFaPlus: Boolean = false,
 ) {
     val name = displayName.trim().takeUnless { it.equals(username, ignoreCase = true) }.orEmpty()
     val handle = username.takeIf(String::isNotBlank)?.let { "@$it" }
     Column(modifier, horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
-        Text(
+        Nickname(
             text = name.ifBlank { handle ?: placeholder },
+            hasFaPlus = hasFaPlus,
             style = when {
                 compact -> MaterialTheme.typography.labelLarge
                 centered -> MaterialTheme.typography.titleMedium
                 else -> MaterialTheme.typography.titleLarge
             },
-            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
         )
         if (name.isNotBlank() && handle != null) Text(
             text = handle,
             style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        )
+    }
+}
+
+@Composable
+fun Nickname(
+    text: String,
+    hasFaPlus: Boolean,
+    style: TextStyle = androidx.compose.material3.LocalTextStyle.current,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    if (text.isBlank()) return
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (hasFaPlus) AsyncImage(
+            model = "https://d.furaffinity.net/media/static/img/icons/badges/the-golden-pawb.webp",
+            contentDescription = stringResource(R.string.fa_plus_member),
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text, modifier = Modifier.weight(1f, fill = false), style = style,
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -117,6 +169,7 @@ fun UserAvatar(url: String, size: Dp, modifier: Modifier = Modifier) {
     } else {
         SubcomposeAsyncImage(
             model = url,
+            imageLoader = com.nickwoluff.fawoo.FawApplication.instance.cacheStorage.avatarLoader,
             contentDescription = null,
             modifier = frame,
             contentScale = ContentScale.Crop,
@@ -189,7 +242,7 @@ fun SubmissionMasonry(
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(8.dp),
+        contentPadding = PaddingValues(StaggeredFeedPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalItemSpacing = 8.dp,
     ) {
@@ -398,6 +451,7 @@ fun ErrorPane(
     val title = when (error) {
         AppError.Offline -> stringResource(R.string.offline_title)
         AppError.SessionExpired -> stringResource(R.string.session_expired_title)
+        AppError.SubmissionMembersOnly -> stringResource(R.string.submission_members_only_title)
         is AppError.ChallengeRequired -> stringResource(R.string.challenge_title)
         is AppError.ParserChanged -> stringResource(R.string.parser_error_title)
         is AppError.Network -> stringResource(R.string.network_error_title)
@@ -406,6 +460,7 @@ fun ErrorPane(
     val message = when (error) {
         AppError.Offline -> stringResource(R.string.offline_message)
         AppError.SessionExpired -> stringResource(R.string.session_expired_message)
+        AppError.SubmissionMembersOnly -> stringResource(R.string.submission_members_only_message)
         is AppError.ChallengeRequired -> stringResource(R.string.challenge_message)
         is AppError.ParserChanged -> stringResource(R.string.parser_error_message)
         is AppError.Network -> stringResource(R.string.network_error_message)
@@ -414,7 +469,7 @@ fun ErrorPane(
     val (containerColor, contentColor) = when (error) {
         AppError.Offline -> MaterialTheme.colorScheme.errorContainer to
             MaterialTheme.colorScheme.onErrorContainer
-        AppError.SessionExpired -> MaterialTheme.colorScheme.primaryContainer to
+        AppError.SessionExpired, AppError.SubmissionMembersOnly -> MaterialTheme.colorScheme.primaryContainer to
             MaterialTheme.colorScheme.onPrimaryContainer
         is AppError.ChallengeRequired -> MaterialTheme.colorScheme.primaryContainer to
             MaterialTheme.colorScheme.onPrimaryContainer
@@ -448,6 +503,7 @@ fun ErrorPane(
                     imageVector = when (error) {
                         AppError.Offline -> Icons.Filled.WifiOff
                         is AppError.ChallengeRequired -> Icons.Filled.Security
+                        AppError.SubmissionMembersOnly -> Icons.Filled.AccountCircle
                         else -> Icons.Filled.OpenInBrowser
                     },
                     contentDescription = null,
@@ -465,7 +521,7 @@ fun ErrorPane(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (error) {
-                    AppError.SessionExpired -> Button(onClick = onLogin) {
+                    AppError.SessionExpired, AppError.SubmissionMembersOnly -> Button(onClick = onLogin) {
                         Text(stringResource(R.string.action_login))
                     }
                     is AppError.ChallengeRequired -> {

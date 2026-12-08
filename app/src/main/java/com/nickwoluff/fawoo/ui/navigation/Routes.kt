@@ -18,7 +18,7 @@ sealed interface Route {
         val initialTab: com.nickwoluff.fawoo.data.model.ProfileTab = com.nickwoluff.fawoo.data.model.ProfileTab.ABOUT,
         val folder: String? = null,
     ) : Route
-    @Serializable data class Journal(val id: String) : Route
+    @Serializable data class Journal(val id: String, val fromSiteNews: Boolean = false) : Route
 }
 
 val topLevelRoutes = setOf("Home", "Browse", "Watch", "Inbox", "Me")

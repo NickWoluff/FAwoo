@@ -28,11 +28,25 @@ interface PageCacheDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun putIfAbsent(entity: CachedPageEntity)
 
-    @Query("DELETE FROM page_cache")
-    suspend fun clear()
+    @Query("DELETE FROM page_cache WHERE (cacheKey LIKE 'avatar:%') = :avatars")
+    suspend fun clear(avatars: Boolean)
 
-    @Query("SELECT COALESCE(SUM(LENGTH(CAST(payload AS BLOB))), 0) FROM page_cache")
-    suspend fun sizeBytes(): Long
+    @Query("SELECT COALESCE(SUM(LENGTH(CAST(payload AS BLOB))), 0) FROM page_cache WHERE (cacheKey LIKE 'avatar:%') = :avatars")
+    suspend fun sizeBytes(avatars: Boolean): Long
+
+    @Query("DELETE FROM page_cache WHERE (cacheKey LIKE 'avatar:%') = :avatars AND updatedAt <= :cutoff")
+    suspend fun deleteExpired(avatars: Boolean, cutoff: Long)
+
+    @Query("""
+        DELETE FROM page_cache WHERE cacheKey IN (
+            SELECT cacheKey FROM (
+                SELECT cacheKey, SUM(LENGTH(CAST(payload AS BLOB))) OVER (
+                    ORDER BY updatedAt DESC, cacheKey DESC ROWS UNBOUNDED PRECEDING
+                ) AS total FROM page_cache WHERE (cacheKey LIKE 'avatar:%') = :avatars
+            ) WHERE total > :maxBytes
+        )
+    """)
+    suspend fun trimToSize(avatars: Boolean, maxBytes: Long)
 }
 
 @Database(

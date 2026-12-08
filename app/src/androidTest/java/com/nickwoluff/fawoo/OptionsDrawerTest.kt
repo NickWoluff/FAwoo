@@ -57,6 +57,16 @@ class OptionsDrawerTest {
                 }
             }
         }
+        val rating = compose.onNodeWithText(resources.getString(R.string.filter_rating), useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val choices = listOf(R.string.rating_general, R.string.rating_mature, R.string.rating_adult).map { label ->
+            compose.onNodeWithText(resources.getString(label)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        choices.forEach { bounds ->
+            assertTrue(bounds.left >= rating.right)
+            assertTrue(abs(bounds.center.y - rating.center.y) < 2f)
+        }
+        choices.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
         compose.onNodeWithText(adult).assertIsSelected().performClick().assertIsNotSelected()
         compose.onNodeWithText(mature).assertIsSelected()
         compose.onNodeWithText(resources.getString(R.string.submission_species)).performScrollTo().performClick()
@@ -103,6 +113,14 @@ class OptionsDrawerTest {
                 )
             }
         }
+        val name = compose.onNodeWithText("Artist Name").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val watchButton = compose.onNodeWithText(resources.getString(R.string.action_watch))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val messageButton = compose.onNodeWithText(resources.getString(R.string.action_message))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(watchButton.left > name.right && messageButton.left > name.right)
+        assertTrue(watchButton.bottom <= messageButton.top)
+        assertTrue(abs(watchButton.right - messageButton.right) < 1f)
         val registered = resources.getString(R.string.profile_joined, "January 2024")
         compose.onNodeWithText(registered).assertIsDisplayed()
         listOf(R.string.gallery_tab, R.string.scraps_tab).forEach { tab ->

@@ -5,6 +5,7 @@
 .externalNativeBuild/
 .cxx/
 /artifacts/
+/tools/
 /app/release/
 captures/
 *.apk

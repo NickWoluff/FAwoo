@@ -18,7 +18,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.CenterAlignedTopAppBar
+import com.nickwoluff.fawoo.ui.components.FawTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -39,7 +39,7 @@ fun AccountManagementScreen(
     onOpenAccountPage: (String) -> Unit,
 ) {
     Scaffold(topBar = {
-        CenterAlignedTopAppBar(
+        FawTopAppBar(
             title = { Text(stringResource(R.string.account_manage)) },
             actions = { OptionsAction(onOptions) },
             navigationIcon = {

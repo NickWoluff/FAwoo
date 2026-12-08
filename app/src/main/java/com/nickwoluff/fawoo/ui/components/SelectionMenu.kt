@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -85,43 +87,54 @@ internal fun SelectionMenu(
             DropdownMenuPopup(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
-                    .widthIn(max = 320.dp).heightIn(max = 320.dp),
+                // 阴影和滚动内容共用同一个弹窗，但阴影绘制在滚动裁剪区域之外。
+                modifier = Modifier.padding(MenuDefaults.ShadowElevation * 6),
             ) {
-                Column(
-                    modifier = Modifier.verticalScroll(scrollState),
-                    verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
+                Surface(
+                    modifier = Modifier.widthIn(max = 320.dp).heightIn(max = 320.dp),
+                    shape = MenuDefaults.standaloneGroupShape,
+                    color = MenuDefaults.groupStandardContainerColor,
+                    shadowElevation = MenuDefaults.ShadowElevation,
                 ) {
-                    groupedOptions.forEach { (group, items) ->
-                        DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
-                            if (group.isNotBlank()) Text(
-                                text = group,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            items.forEachIndexed { indexInGroup, (index, option) ->
-                                SelectableDropdownMenuItem(
-                                    selected = index == selectedIndex,
-                                    text = { Text(option.label) },
-                                    shapes = MenuDefaults.itemShape(indexInGroup, items.size),
-                                    colors = MenuDefaults.selectableItemColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.onPrimary,
-                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
-                                    onClick = {
-                                        if (expanded) {
-                                            expanded = false
-                                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                            onSelected(index)
-                                        }
-                                    },
-                                    leadingIcon = { Spacer(Modifier.size(MenuDefaults.LeadingIconSize)) },
-                                    selectedLeadingIcon = {
-                                        Icon(Icons.Filled.Check, null, Modifier.size(MenuDefaults.LeadingIconSize))
-                                    },
+                    Column(
+                        modifier = Modifier.verticalScroll(scrollState),
+                        verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
+                    ) {
+                        groupedOptions.forEach { (group, items) ->
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShapes(),
+                                containerColor = Color.Transparent,
+                                shadowElevation = 0.dp,
+                            ) {
+                                if (group.isNotBlank()) Text(
+                                    text = group,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                items.forEachIndexed { indexInGroup, (index, option) ->
+                                    SelectableDropdownMenuItem(
+                                        selected = index == selectedIndex,
+                                        text = { Text(option.label) },
+                                        shapes = MenuDefaults.itemShape(indexInGroup, items.size),
+                                        colors = MenuDefaults.selectableItemColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.onPrimary,
+                                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                                        ),
+                                        onClick = {
+                                            if (expanded) {
+                                                expanded = false
+                                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                                onSelected(index)
+                                            }
+                                        },
+                                        leadingIcon = { Spacer(Modifier.size(MenuDefaults.LeadingIconSize)) },
+                                        selectedLeadingIcon = {
+                                            Icon(Icons.Filled.Check, null, Modifier.size(MenuDefaults.LeadingIconSize))
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

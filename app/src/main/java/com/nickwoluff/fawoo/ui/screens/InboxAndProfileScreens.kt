@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -48,7 +49,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.CenterAlignedTopAppBar
+import com.nickwoluff.fawoo.ui.components.FawTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +88,7 @@ import com.nickwoluff.fawoo.ui.components.OptionsDrawer
 import com.nickwoluff.fawoo.ui.components.RichHtmlText
 import com.nickwoluff.fawoo.ui.components.SubmissionMasonry
 import com.nickwoluff.fawoo.ui.components.AccountNames
+import com.nickwoluff.fawoo.ui.components.Nickname
 import com.nickwoluff.fawoo.ui.components.UserAvatar
 import com.nickwoluff.fawoo.ui.components.WatchUserAvatar
 import com.nickwoluff.fawoo.ui.components.ShowTitlesOption
@@ -107,7 +109,7 @@ fun InboxScreen(
     LaunchedEffect(session) { onLoad(false) }
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+        FawTopAppBar(
                 title = { Text(stringResource(R.string.inbox_title)) },
                 actions = { OptionsAction(onOptions) },
                 navigationIcon = {
@@ -207,7 +209,7 @@ private fun NotificationList(
                         Icon(Icons.Filled.OpenInBrowser, contentDescription = stringResource(R.string.action_open_web))
                     },
                 ) {
-                    Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Nickname(item.title, item.titleHasFaPlus, maxLines = 2)
                 }
             }
         }
@@ -232,12 +234,17 @@ private fun NoteList(
             ) {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    supportingContent = { Text(item.preview, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Column {
+                            if (item.subject.isNotBlank()) Nickname(item.sender, item.senderHasFaPlus)
+                            Text(item.preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
                     trailingContent = {
                         Icon(Icons.Filled.OpenInBrowser, contentDescription = stringResource(R.string.action_open_web))
                     },
                 ) {
-                    Text(item.subject.ifBlank { item.sender })
+                    if (item.subject.isBlank()) Nickname(item.sender, item.senderHasFaPlus) else Text(item.subject)
                 }
             }
         }
@@ -277,7 +284,7 @@ fun ProfileScreen(
         if (signedIn || !ownProfile) onLoad(false)
     }
     Scaffold(topBar = {
-        CenterAlignedTopAppBar(
+        FawTopAppBar(
             title = {
                 Text(
                     if (ownProfile) stringResource(R.string.profile_title)
@@ -327,6 +334,7 @@ fun ProfileScreen(
                                 avatarUrl = profile.avatarUrl.ifBlank { account.avatarUrl },
                                 displayName = profile.displayName.takeUnless { it.equals(profile.username, true) }
                                     .orEmpty().ifBlank { account.displayName },
+                                hasFaPlus = profile.hasFaPlus || account.hasFaPlus,
                             )
                         } else profile
                     },
@@ -540,7 +548,7 @@ private fun ExpandableUserCard(
                         supportingContent = { Text("@${user.username}") },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable { onProfile(user.username) },
-                    ) { Text(user.displayName) }
+                    ) { Nickname(user.displayName, user.hasFaPlus) }
                 }
             }
         }
@@ -556,31 +564,34 @@ private fun ProfileHeader(
     onLogin: () -> Unit,
     onMessage: (String) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            UserAvatar(profile.avatarUrl, size = 48.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                AccountNames(profile.username, profile.displayName)
-                val locale = LocalConfiguration.current.locales[0]
-                val registered = profile.joinedAtEpochSeconds?.let {
-                    java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale)
-                        .format(java.util.Date(it * 1000))
-                } ?: profile.joinDate
-                if (registered.isNotBlank()) Text(
-                    text = stringResource(R.string.profile_joined, registered),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        UserAvatar(profile.avatarUrl, size = 48.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            AccountNames(profile.username, profile.displayName, hasFaPlus = profile.hasFaPlus)
+            val locale = LocalConfiguration.current.locales[0]
+            val registered = profile.joinedAtEpochSeconds?.let {
+                java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale)
+                    .format(java.util.Date(it * 1000))
+            } ?: profile.joinDate
+            if (registered.isNotBlank()) Text(
+                text = stringResource(R.string.profile_joined, registered),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         if (!ownProfile) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.widthIn(max = 144.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
                 FilledTonalButton(
                     onClick = if (signedIn) onToggleWatch else onLogin,
                     enabled = !signedIn || profile.watchUrl.isNotBlank(),
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                 ) {
                     Icon(
                         if (profile.isWatched) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -593,6 +604,7 @@ private fun ProfileHeader(
                 OutlinedButton(
                     onClick = { if (signedIn) onMessage(profile.messageUrl) else onLogin() },
                     enabled = !signedIn || profile.messageUrl.isNotBlank(),
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))

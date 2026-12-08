@@ -29,7 +29,7 @@ class NotificationWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val app = FawApplication.instance
-        if (!app.repository.hasSession()) return Result.success()
+        if (!app.preferences.termsAccepted.first() || !app.repository.hasSession()) return Result.success()
 
         return when (val result = app.repository.notifications()) {
             is RepoResult.Failure -> {

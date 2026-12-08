@@ -17,6 +17,7 @@ import javax.inject.Singleton
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,7 +38,15 @@ class CookieStore @Inject constructor(
         val expired = cookies.values.filter { it.expiresAt < now }
         expired.forEach { cookies.remove(key(it)) }
         if (expired.isNotEmpty()) persist()
-        return cookies.values.filter { it.matches(url) }
+        val stored = cookies.values.filter { it.matches(url) }
+        if (url.host != FA_ORIGIN.toHttpUrl().host || !url.isHttps) return stored
+        val webManaged = preferences.getStringSet(KEY_NEWS_COOKIES, emptySet()).orEmpty()
+        if (webManaged.isEmpty()) return stored
+        // 由 WebView 按官网设置的域名、路径和有效期判断 Cookie 是否可用。
+        val active = readWebCookies(CookieManager.getInstance(), url.toString())
+        return stored.filterNot { it.name in webManaged } + webManaged.mapNotNull { name ->
+            active[name]?.let { value -> Cookie.parse(url, "$name=$value; Secure") }
+        }
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -76,6 +85,12 @@ class CookieStore @Inject constructor(
 
     fun currentDisplayName(): String = preferences.getString(KEY_DISPLAY_NAME, "").orEmpty()
 
+    fun currentHasFaPlus(): Boolean = preferences.getBoolean(KEY_FA_PLUS, false)
+
+    fun setCurrentHasFaPlus(value: Boolean) {
+        preferences.edit().putBoolean(KEY_FA_PLUS, value).apply()
+    }
+
     fun setCurrentDisplayName(name: String) {
         preferences.edit().putString(KEY_DISPLAY_NAME, name).apply()
     }
@@ -95,6 +110,7 @@ class CookieStore @Inject constructor(
             if (!username.equals(currentUsername(), ignoreCase = true)) {
                 remove(KEY_AVATAR_URL)
                 remove(KEY_DISPLAY_NAME)
+                remove(KEY_FA_PLUS)
             }
             putString(KEY_USERNAME, username)
         }.apply()
@@ -132,10 +148,30 @@ class CookieStore @Inject constructor(
 
     fun applyToWebView(manager: CookieManager) {
         manager.setAcceptCookie(true)
-        cookies.values.forEach { cookie ->
+        val webManaged = preferences.getStringSet(KEY_NEWS_COOKIES, emptySet()).orEmpty()
+        cookies.values.filterNot { it.name in webManaged }.forEach { cookie ->
             manager.setCookie(FA_ORIGIN, "${cookie.name}=${cookie.value}; Path=/; Secure; SameSite=Lax")
         }
         manager.flush()
+    }
+
+    fun readWebCookies(manager: CookieManager, url: String): Map<String, String> =
+        manager.getCookie(url).orEmpty().split(';').mapNotNull { part ->
+            val trimmed = part.trim()
+            trimmed.substringBefore('=').takeIf { it.isNotBlank() && '=' in trimmed }
+                ?.let { it to trimmed.substringAfter('=') }
+        }.toMap()
+
+    fun syncNewsCookies(before: Map<String, String>, after: Map<String, String>) {
+        val changed = (before.keys + after.keys).filter { name ->
+            name !in setOf("a", "b") && !name.startsWith("cf_") && !name.startsWith("__") &&
+                before[name] != after[name]
+        }
+        if (changed.isEmpty()) return
+        synchronized(lock) {
+            val previous = preferences.getStringSet(KEY_NEWS_COOKIES, emptySet()).orEmpty()
+            preferences.edit().putStringSet(KEY_NEWS_COOKIES, previous + changed).apply()
+        }
     }
 
     private fun isFaHost(host: String): Boolean =
@@ -229,6 +265,8 @@ class CookieStore @Inject constructor(
     private companion object {
         const val KEY_COOKIES = "cookies"
         const val KEY_DISPLAY_NAME = "display_name"
+        const val KEY_FA_PLUS = "fa_plus"
+        const val KEY_NEWS_COOKIES = "news_web_cookies"
         const val KEY_AVATAR_URL = "avatar_url"
         const val KEY_USERNAME = "username"
         const val KEY_WEB_USER_AGENT = "web_user_agent"

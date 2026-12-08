@@ -6,10 +6,13 @@ import android.os.LocaleList
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import coil.annotation.ExperimentalCoilApi
+import com.nickwoluff.fawoo.data.local.CacheCategory
+import com.nickwoluff.fawoo.data.local.CacheStorage
 import com.nickwoluff.fawoo.data.FaRepository
+import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.data.MediaDownloader
 import com.nickwoluff.fawoo.data.model.AppError
 import com.nickwoluff.fawoo.data.model.DetailUiState
@@ -26,6 +29,7 @@ import com.nickwoluff.fawoo.data.model.WatchTab
 import com.nickwoluff.fawoo.data.model.RepoResult
 import com.nickwoluff.fawoo.data.model.SearchQuery
 import com.nickwoluff.fawoo.data.model.SessionState
+import com.nickwoluff.fawoo.data.model.SiteNews
 import com.nickwoluff.fawoo.data.preferences.AccentColor
 import com.nickwoluff.fawoo.data.preferences.AppLanguage
 import com.nickwoluff.fawoo.data.preferences.AppPreferences
@@ -58,11 +62,11 @@ sealed interface AppEvent {
 }
 
 @HiltViewModel
-@OptIn(ExperimentalCoilApi::class)
 class FawViewModel @Inject constructor(
     private val repository: FaRepository,
     private val preferences: AppPreferences,
     private val downloader: MediaDownloader,
+    private val cacheStorage: CacheStorage,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     val theme: StateFlow<ThemePreferences> = preferences.theme.stateIn(
@@ -73,6 +77,28 @@ class FawViewModel @Inject constructor(
 
     val feedOptions = preferences.feedOptions.stateIn(viewModelScope, SharingStarted.Eagerly, FeedOptions())
     val submissionTitles = preferences.submissionTitles.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val siteNews = repository.siteNews
+    val hideSiteNewsHint = preferences.hideSiteNewsHint
+
+    fun hideSiteNewsHint() {
+        viewModelScope.launch { preferences.hideSiteNewsHint() }
+    }
+    private val _dismissingNews = MutableStateFlow<SiteNews?>(null)
+    val dismissingNews = _dismissingNews.asStateFlow()
+
+    fun dismissNews(news: SiteNews) {
+        if (_dismissingNews.value != null || _signingOut.value) return
+        _dismissingNews.value = news
+        viewModelScope.launch {
+            try {
+                if (!repository.dismissNews(news)) {
+                    Toast.makeText(context, R.string.site_news_dismiss_failed, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                _dismissingNews.value = null
+            }
+        }
+    }
 
     fun setFeedOptions(value: FeedOptions) = viewModelScope.launch {
         val previous = feedOptions.value
@@ -112,7 +138,7 @@ class FawViewModel @Inject constructor(
 
     private val _session = MutableStateFlow(
         if (repository.hasSession()) {
-            SessionState.LoggedIn(repository.currentUsername().orEmpty(), repository.currentAvatarUrl(), repository.currentDisplayName())
+            accountSession(repository.currentUsername().orEmpty())
         } else {
             SessionState.LoggedOut
         },
@@ -621,18 +647,6 @@ class FawViewModel @Inject constructor(
         if (enabled) NotificationWorker.schedule(context) else NotificationWorker.cancel(context)
     }
 
-    suspend fun clearCache() {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            repository.clearCache()
-            coil.Coil.imageLoader(context).memoryCache?.clear()
-            coil.Coil.imageLoader(context).diskCache?.clear()
-        }
-    }
-
-    suspend fun cacheSizeBytes(): Long = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        repository.cacheSizeBytes() + (coil.Coil.imageLoader(context).diskCache?.size ?: 0L)
-    }
-
     fun loginCompleted(username: String?) {
         if (!username.isNullOrBlank()) repository.setCurrentUsername(username)
         refreshSession()
@@ -664,7 +678,7 @@ class FawViewModel @Inject constructor(
                     clearHistory()
                     destroy()
                 }
-                clearCache()
+                CacheCategory.entries.forEach { cacheStorage.clear(it) }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -723,11 +737,15 @@ class FawViewModel @Inject constructor(
             val username = repository.currentUsername()
                 ?: (session.value as? SessionState.LoggedIn)?.username
                 ?: ""
-            SessionState.LoggedIn(username, repository.currentAvatarUrl(), repository.currentDisplayName())
+            accountSession(username)
         } else {
             SessionState.LoggedOut
         }
     }
+
+    private fun accountSession(username: String) = SessionState.LoggedIn(
+        username, repository.currentAvatarUrl(), repository.currentDisplayName(), repository.currentHasFaPlus(),
+    )
 
     private fun loadProfileFeed(
         loader: suspend () -> RepoResult<com.nickwoluff.fawoo.data.model.Paged<com.nickwoluff.fawoo.data.model.SubmissionCard>>,

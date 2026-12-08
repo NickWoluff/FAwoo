@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -177,39 +178,7 @@ fun FeedOptionsContent(
             keyword.clearText()
         }
     }
-    Text(stringResource(R.string.filter_rating), style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ContentRating.entries.forEach { rating ->
-            val label = when (rating) {
-                ContentRating.GENERAL -> R.string.rating_general
-                ContentRating.MATURE -> R.string.rating_mature
-                ContentRating.ADULT -> R.string.rating_adult
-            }
-            FilterChip(
-                selected = rating in value.ratings,
-                onClick = {
-                    onChange(value.copy(ratings = if (rating in value.ratings) value.ratings - rating else value.ratings + rating))
-                },
-                label = { Text(stringResource(label)) },
-                shapes = FilterChipDefaults.shapes(),
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    labelColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = rating in value.ratings,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = MaterialTheme.colorScheme.primary,
-                    borderWidth = 1.dp,
-                    selectedBorderWidth = 0.dp,
-                ),
-                leadingIcon = if (rating in value.ratings) {
-                    { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
-                } else null,
-            )
-        }
-    }
+    RatingFilterRow(value.ratings) { onChange(value.copy(ratings = it)) }
     val typeOptions = catalog[FilterField.TYPE]?.choices ?: listOf(
         FilterChoice("art", stringResource(R.string.type_art)),
         FilterChoice("story", stringResource(R.string.type_story)),
@@ -300,6 +269,54 @@ fun FeedOptionsContent(
                 label = { Text(tag) },
                 trailingIcon = { Icon(Icons.Filled.Close, stringResource(R.string.action_remove_tag, tag)) },
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RatingFilterRow(selectedRatings: Set<ContentRating>, onChange: (Set<ContentRating>) -> Unit) {
+    SegmentedListItem(
+        modifier = Modifier.fillMaxWidth(),
+        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.filter_rating))
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            ) {
+                ContentRating.entries.forEach { rating ->
+                    val selected = rating in selectedRatings
+                    val label = when (rating) {
+                        ContentRating.GENERAL -> R.string.rating_general
+                        ContentRating.MATURE -> R.string.rating_mature
+                        ContentRating.ADULT -> R.string.rating_adult
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            onChange(if (selected) selectedRatings - rating else selectedRatings + rating)
+                        },
+                        label = { Text(stringResource(label)) },
+                        shapes = FilterChipDefaults.shapes(),
+                        leadingIcon = if (selected) {
+                            { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                        } else null,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            labelColor = MaterialTheme.colorScheme.onSurface,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    )
+                }
+            }
         }
     }
 }

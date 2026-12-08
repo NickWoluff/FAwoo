@@ -91,6 +91,7 @@ data class SubmissionDetail(
     val mediaHtml: String = "",
     val favoriteForm: FavoriteForm? = null,
     val authorUsername: String = "",
+    val authorHasFaPlus: Boolean = false,
 )
 
 @Serializable
@@ -107,6 +108,7 @@ data class CommentItem(
     val postedAt: String,
     val bodyHtml: String,
     val depth: Int = 0,
+    val authorHasFaPlus: Boolean = false,
 )
 
 @Serializable
@@ -133,10 +135,11 @@ data class UserProfile(
     val commentsPosted: String = "",
     val journals: String = "",
     val personalDetails: List<SubmissionMetadata> = emptyList(),
+    val hasFaPlus: Boolean = false,
 )
 
 @Serializable
-data class WatchUser(val username: String, val displayName: String, val avatarUrl: String)
+data class WatchUser(val username: String, val displayName: String, val avatarUrl: String, val hasFaPlus: Boolean = false)
 
 enum class WatchDirection(val path: String) { FOLLOWERS("to"), FOLLOWING("by") }
 
@@ -161,6 +164,7 @@ data class JournalDetail(
     val postedAt: String,
     val bodyHtml: String,
     val comments: List<CommentItem>,
+    val authorHasFaPlus: Boolean = false,
 )
 
 @Serializable
@@ -171,6 +175,7 @@ data class NotificationItem(
     val url: String,
     val kind: String,
     val timestamp: String = "",
+    val titleHasFaPlus: Boolean = false,
 )
 
 @Serializable
@@ -180,6 +185,7 @@ data class NoteItem(
     val sender: String,
     val preview: String,
     val url: String,
+    val senderHasFaPlus: Boolean = false,
 )
 
 @Serializable
@@ -196,12 +202,20 @@ sealed interface SessionState {
     data object LoggedOut : SessionState
 
     @Serializable
-    data class LoggedIn(val username: String, val avatarUrl: String = "", val displayName: String = "") : SessionState
+    data class LoggedIn(
+        val username: String,
+        val avatarUrl: String = "",
+        val displayName: String = "",
+        val hasFaPlus: Boolean = false,
+    ) : SessionState
 }
+
+data class SiteNews(val text: String, val url: String, val pageUrl: String)
 
 sealed interface AppError {
     data object Offline : AppError
     data object SessionExpired : AppError
+    data object SubmissionMembersOnly : AppError
     data class ChallengeRequired(val url: String) : AppError
     data class ParserChanged(val url: String) : AppError
     data class Network(val message: String) : AppError

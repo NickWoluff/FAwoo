@@ -12,6 +12,9 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val REPOSITORY = "NickWoluff/FAwoo"
+internal const val PROJECT_URL = "https://github.com/$REPOSITORY"
+
 sealed interface UpdateResult {
     data object UpToDate : UpdateResult
     data object Unavailable : UpdateResult
@@ -45,7 +48,7 @@ class GitHubUpdates internal constructor(
                 if (differingPart != null && differingPart.first > differingPart.second) {
                     UpdateResult.Available(
                         release.tag.removePrefix("v"),
-                        "https://github.com/$REPOSITORY/releases/tag/${release.tag}",
+                        "$PROJECT_URL/releases/tag/${release.tag}",
                         release.body.orEmpty(),
                     )
                 } else {
@@ -64,7 +67,6 @@ class GitHubUpdates internal constructor(
     private data class Release(@SerialName("tag_name") val tag: String, val body: String? = null)
 
     private companion object {
-        const val REPOSITORY = "NickWoluff/FAwoo"
         val versionTag = Regex("""v?(\d+)\.(\d+)\.(\d+)""")
         val json = Json { ignoreUnknownKeys = true }
     }

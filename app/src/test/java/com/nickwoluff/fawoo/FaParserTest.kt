@@ -7,10 +7,101 @@ import com.nickwoluff.fawoo.data.model.SubmissionKind
 import com.nickwoluff.fawoo.data.parser.FaParser
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.jsoup.Jsoup
 
 class FaParserTest {
     private val parser = FaParser()
     private val base = "https://www.furaffinity.net/"
+
+    @Test
+    fun journalBodyTakesPrecedenceOverItsDecorativeHeader() {
+        val journal = parser.parseJournal(
+            """
+            <userpage-nav-header>
+              <a class="c-usernameBlock__displayName" href="/user/example/">Example</a>
+            </userpage-nav-header>
+            <section>
+              <h3>Announcement title</h3>
+              <span class="popup_date" title="July 2, 2026">5 months ago</span>
+              <div class="journal-header user-submitted-links">Support links</div>
+              <div class="journal-content user-submitted-links">Announcement body</div>
+            </section>
+            """.trimIndent(), "123456", "${base}journal/123456/",
+        )
+        assertThat(journal.title).isEqualTo("Announcement title")
+        assertThat(journal.author).isEqualTo("Example")
+        assertThat(journal.postedAt).isEqualTo("July 2, 2026")
+        assertThat(journal.bodyHtml).isEqualTo("Announcement body")
+    }
+
+    @Test
+    fun membersOnlySubmissionNoticeIsDistinctFromSubmissionContent() {
+        val notice = "The owner of this page has elected to make it available to registered users only."
+        assertThat(parser.isMembersOnlySubmission(Jsoup.parse(
+            """
+            <main id="main-window">
+              <section class="aligncenter notice-message user-submitted-links">
+                <div class="section-body alignleft"><div class="redirect-message">
+                  <p class="link-override">$notice<br>To view the contents of this page please
+                    <a href="/login?ref=%2Fview%2F123456%2F">log in</a> or
+                    <a href="/register/">create an account</a>.
+                  </p>
+                </div></div>
+              </section>
+            </main>
+            """.trimIndent(),
+        ))).isTrue()
+        assertThat(parser.isMembersOnlySubmission(Jsoup.parse(
+            "<main><div class='submission-description'>$notice</div></main>",
+        ))).isFalse()
+        assertThat(parser.isMembersOnlySubmission(Jsoup.parse(
+            "<main><section class='notice-message'><div class='redirect-message'>This submission contains Mature or Adult content.</div></section></main>",
+        ))).isFalse()
+    }
+
+    @Test
+    fun siteNewsUsesOfficialLinkAndIgnoresHiddenBanner() {
+        val banner = """
+            <div id="news">
+                <a id="c-newsBlockDismiss" href="#">Close</a>
+                <a href="https://example.org/unrelated">External link</a>
+                <a href="/journal/123456/">Current site news (G)</a>
+            </div>
+        """.trimIndent()
+        val news = parser.readSiteNews(Jsoup.parse(banner), base)
+        assertThat(news?.text).isEqualTo("Current site news (G)")
+        assertThat(news?.url).isEqualTo("${base}journal/123456/")
+        assertThat(parser.readSiteNews(Jsoup.parse(banner.replace("id=\"news\"", "id=\"news\" hidden")), base)).isNull()
+        assertThat(parser.readSiteNews(Jsoup.parse("<main></main>"), base)).isNull()
+        assertThat(parser.readSiteNews(Jsoup.parse(banner), "https://example.org/")).isNull()
+    }
+
+    @Test
+    fun watchListOnlyMarksTheOwnerOfAnOfficialGoldenPaw() {
+        val page = parser.parseWatchList(
+            """
+            <main>
+              <div class="watch-list-items">
+                <usericon-block-before><picture><img class="userIcon faplus-icon"
+                  src="//d.furaffinity.net/media/static/img/icons/badges/the-golden-pawb.png"></picture></usericon-block-before>
+                <span class="c-usernameBlockSimple"><a href="/user/member/">Member Name</a></span>
+              </div>
+              <div class="watch-list-items">
+                <img class="faplus-icon" src="https://example.org/media/static/img/icons/badges/the-golden-pawb.png">
+                <span class="c-usernameBlockSimple"><a href="/user/guest/">Guest Name</a></span>
+              </div>
+              <div class="watch-list-items">
+                <a href="/user/other/">Other Name</a>
+                <span class="c-usernameBlockSimple"><a href="/user/member/"><img class="faplus-icon"
+                  src="//d.furaffinity.net/media/static/img/icons/badges/the-golden-pawb.png"></a></span>
+              </div>
+            </main>
+            """.trimIndent(), "${base}watchlist/by/creator/",
+        )
+        assertThat(page.items.map { it.username to it.hasFaPlus }).containsExactly(
+            "member" to true, "guest" to false, "other" to false,
+        ).inOrder()
+    }
 
     @Test
     fun `parses gallery cards and opaque next page`() {

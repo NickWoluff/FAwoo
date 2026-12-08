@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.nickwoluff.fawoo.data.local.CacheCategory
+import com.nickwoluff.fawoo.data.local.CachePolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,6 +27,8 @@ enum class AccentColor { CLASSIC, ORANGE, TEAL, BLUE, PURPLE }
 enum class PaletteStyle { TONAL_SPOT, VIBRANT, EXPRESSIVE, NEUTRAL }
 
 enum class AppLanguage { SYSTEM, CHINESE, ENGLISH }
+
+internal const val TERMS_REVISION = "2026-12-08"
 
 data class ThemePreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -60,6 +64,38 @@ class AppPreferences @Inject constructor(
         val predictiveBack = booleanPreferencesKey("predictive_back")
         val notificationWatermark = longPreferencesKey("notification_watermark")
         val notificationSeenIds = stringSetPreferencesKey("notification_seen_ids")
+        val acceptedTerms = stringPreferencesKey("accepted_terms_revision")
+        val hideSiteNewsHint = booleanPreferencesKey("hide_site_news_hint")
+        fun cacheSize(category: CacheCategory) = longPreferencesKey("cache_${category.key}_mib")
+        fun cacheAge(category: CacheCategory) = longPreferencesKey("cache_${category.key}_days")
+    }
+
+    val termsAccepted = context.dataStore.data.map { it[Keys.acceptedTerms] == TERMS_REVISION }
+
+    val hideSiteNewsHint = context.dataStore.data.map { it[Keys.hideSiteNewsHint] ?: false }
+
+    suspend fun hideSiteNewsHint() {
+        context.dataStore.edit { it[Keys.hideSiteNewsHint] = true }
+    }
+
+    suspend fun acceptTerms() {
+        context.dataStore.edit { it[Keys.acceptedTerms] = TERMS_REVISION }
+    }
+
+    val cachePolicies = context.dataStore.data.map { prefs ->
+        CacheCategory.entries.associateWith { category ->
+            CachePolicy(
+                sizeMiB = prefs[Keys.cacheSize(category)] ?: category.defaultSizeMiB,
+                days = prefs[Keys.cacheAge(category)] ?: category.defaultDays,
+            )
+        }
+    }
+
+    suspend fun setCachePolicy(category: CacheCategory, policy: CachePolicy) {
+        context.dataStore.edit {
+            it[Keys.cacheSize(category)] = policy.sizeMiB
+            it[Keys.cacheAge(category)] = policy.days
+        }
     }
 
     val theme: Flow<ThemePreferences> = context.dataStore.data.map { prefs ->

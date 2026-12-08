@@ -6,8 +6,9 @@ import android.app.NotificationManager
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.nickwoluff.fawoo.data.FaRepository
-import com.nickwoluff.fawoo.data.network.FaHttpClient
+import com.nickwoluff.fawoo.data.local.CacheStorage
 import com.nickwoluff.fawoo.data.preferences.AppPreferences
+import com.nickwoluff.fawoo.worker.CacheCleanupWorker
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -15,19 +16,16 @@ import javax.inject.Inject
 class FawApplication : Application(), ImageLoaderFactory {
     @Inject lateinit var repository: FaRepository
     @Inject lateinit var preferences: AppPreferences
-    @Inject lateinit var http: FaHttpClient
+    @Inject lateinit var cacheStorage: CacheStorage
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         createNotificationChannel()
+        CacheCleanupWorker.schedule(this)
     }
 
-    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient(http.okHttpClient)
-        .crossfade(true)
-        .respectCacheHeaders(false)
-        .build()
+    override fun newImageLoader(): ImageLoader = cacheStorage.imageLoader
 
     private fun createNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java)

@@ -2,7 +2,7 @@ package com.nickwoluff.fawoo.data
 
 import android.util.Log
 import com.nickwoluff.fawoo.data.local.CachedPageEntity
-import com.nickwoluff.fawoo.data.local.PageCacheDao
+import com.nickwoluff.fawoo.data.local.CacheStorage
 import com.nickwoluff.fawoo.data.model.AppError
 import com.nickwoluff.fawoo.data.model.ContentRating
 import com.nickwoluff.fawoo.data.model.DirectoryPage
@@ -13,6 +13,7 @@ import com.nickwoluff.fawoo.data.model.NotificationItem
 import com.nickwoluff.fawoo.data.model.Paged
 import com.nickwoluff.fawoo.data.model.RepoResult
 import com.nickwoluff.fawoo.data.model.SearchQuery
+import com.nickwoluff.fawoo.data.model.SiteNews
 import com.nickwoluff.fawoo.data.model.SearchFilterForm
 import com.nickwoluff.fawoo.data.preferences.FeedOptions
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -29,30 +30,60 @@ import com.nickwoluff.fawoo.data.network.CookieStore
 import com.nickwoluff.fawoo.data.network.FaHttpClient
 import com.nickwoluff.fawoo.data.network.FaHttpResponse
 import com.nickwoluff.fawoo.data.network.FaOfflineException
+import com.nickwoluff.fawoo.data.network.FaNewsDismissal
 import com.nickwoluff.fawoo.data.parser.FaParser
 import com.nickwoluff.fawoo.data.parser.ParserDriftException
 import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.jsoup.Jsoup
 
 @Singleton
 class FaRepository @Inject constructor(
     private val http: FaHttpClient,
     private val parser: FaParser,
-    private val cache: PageCacheDao,
+    private val cache: CacheStorage,
     private val cookieStore: CookieStore,
+    private val newsDismissal: FaNewsDismissal,
 ) {
+    private val newsLock = Any()
+    private var newsRevision = 0L
+    private var newestNewsResponse = 0L
+    private val _siteNews = MutableStateFlow<SiteNews?>(null)
+    val siteNews = _siteNews.asStateFlow()
+
     fun hasSession(): Boolean = cookieStore.hasSession()
 
     fun currentAvatarUrl(): String = cookieStore.currentAvatarUrl()
 
     fun currentDisplayName(): String = cookieStore.currentDisplayName()
 
+    fun currentHasFaPlus(): Boolean = cookieStore.currentHasFaPlus()
+
     fun currentUsername(): String? = cookieStore.currentUsername()
 
     fun setCurrentUsername(username: String?) = cookieStore.setCurrentUsername(username)
 
-    fun logout() = cookieStore.clear()
+    fun logout() {
+        synchronized(newsLock) {
+            newestNewsResponse = ++newsRevision
+            _siteNews.value = null
+        }
+        cookieStore.clear()
+    }
+
+    suspend fun dismissNews(news: SiteNews): Boolean {
+        if (!newsDismissal.dismiss(news)) return false
+        synchronized(newsLock) {
+            newestNewsResponse = ++newsRevision
+            if (_siteNews.value?.url == news.url && _siteNews.value?.text == news.text) {
+                _siteNews.value = null
+            }
+        }
+        return true
+    }
 
     suspend fun filterCatalog(force: Boolean = false): FilterCatalog {
         val sources = listOf("/browse/" to "browse-filter-catalog", "/search/" to "search-filter-catalog")
@@ -156,7 +187,7 @@ class FaRepository @Inject constructor(
         }
 
     suspend fun submission(id: String): RepoResult<SubmissionDetail> =
-        fetchParsed("/view/$id/", "submission:$id", onFresh = { detail ->
+        fetchParsed("/view/$id/", "submission:$id", checkSubmissionVisibility = true, onFresh = { detail ->
             storeAvatar(detail.authorUsername, detail.avatarUrl)
         }) { html, url ->
             parser.parseSubmission(html, id, url)
@@ -179,8 +210,8 @@ class FaRepository @Inject constructor(
         val profile = cached ?: (fetchParsed("/user/$username/", "user:$username") { html, fetchedUrl ->
             parser.parseUser(html, username, fetchedUrl)
         } as? RepoResult.Success)?.value ?: return ""
-        cache.putIfAbsent(CachedPageEntity(key, profile.avatarUrl, System.currentTimeMillis()))
-        return cache.get(key)?.payload.orEmpty()
+        cache.store(CachedPageEntity(key, profile.avatarUrl, System.currentTimeMillis()), onlyIfAbsent = true)
+        return cache.get(key)?.payload ?: profile.avatarUrl
     }
 
     private fun avatarKey(username: String) = "avatar:${username.lowercase()}"
@@ -188,7 +219,7 @@ class FaRepository @Inject constructor(
     private suspend fun storeAvatar(username: String, url: String) {
         if (username.isBlank() || url.isBlank()) return
         val key = avatarKey(username)
-        if (cache.get(key)?.payload != url) cache.put(CachedPageEntity(key, url, System.currentTimeMillis()))
+        if (cache.get(key)?.payload != url) cache.store(CachedPageEntity(key, url, System.currentTimeMillis()))
     }
 
     suspend fun watchList(username: String, direction: WatchDirection, pageUrl: String? = null): RepoResult<Paged<WatchUser>> {
@@ -318,9 +349,6 @@ class FaRepository @Inject constructor(
         return (result as? RepoResult.Success)?.value?.also { cookieStore.setCurrentUsername(it) }
     }
 
-    suspend fun clearCache() = cache.clear()
-    suspend fun cacheSizeBytes() = cache.sizeBytes()
-
     private suspend fun mutate(pathOrUrl: String): RepoResult<Unit> {
         if (!hasSession()) return RepoResult.Failure(AppError.SessionExpired)
         return mutationResult(safeGet(pathOrUrl))
@@ -344,10 +372,12 @@ class FaRepository @Inject constructor(
         pathOrUrl: String,
         cacheKey: String,
         requireSession: Boolean = false,
+        checkSubmissionVisibility: Boolean = false,
         onFresh: suspend (T) -> Unit = {},
         parse: (String, String) -> T,
     ): RepoResult<T> {
         if (requireSession && !hasSession()) return RepoResult.Failure(AppError.SessionExpired)
+        val requestRevision = synchronized(newsLock) { ++newsRevision }
         val response = when (val result = safeGet(pathOrUrl)) {
             is RepoResult.Failure -> {
                 val cached = cache.get(cacheKey) ?: return result
@@ -361,25 +391,41 @@ class FaRepository @Inject constructor(
             is RepoResult.Success -> result.value
         }
 
+        if (response.isCloudflareChallenge) {
+            return RepoResult.Failure(AppError.ChallengeRequired(response.finalUrl))
+        }
+        val document = if (response.statusCode in 200..299 || (checkSubmissionVisibility && response.statusCode == 403)) {
+            Jsoup.parse(response.body, response.finalUrl)
+        } else null
         when {
-            response.isCloudflareChallenge ->
-                return RepoResult.Failure(AppError.ChallengeRequired(response.finalUrl))
+            checkSubmissionVisibility && document != null && parser.isMembersOnlySubmission(document) ->
+                return RepoResult.Failure(if (hasSession()) AppError.SessionExpired else AppError.SubmissionMembersOnly)
             response.statusCode == 404 ->
                 return RepoResult.Failure(AppError.Network("404"))
-            response.statusCode !in 200..299 ->
+            response.statusCode !in 200..299 || document == null ->
                 return RepoResult.Failure(AppError.Network("HTTP ${response.statusCode}"))
-            requireSession && parser.isLoginPage(response.body) ->
+            (requireSession || checkSubmissionVisibility) && parser.isLoginPage(document) ->
                 return RepoResult.Failure(AppError.SessionExpired)
         }
 
-        if (hasSession()) parser.parseAccount(response.body, response.finalUrl)?.let { account ->
+        if (document.selectFirst("nav, #site-header, #main-window") != null && !parser.isLoginPage(document)) {
+            val news = parser.readSiteNews(document, response.finalUrl)
+            synchronized(newsLock) {
+                if (requestRevision > newestNewsResponse) {
+                    newestNewsResponse = requestRevision
+                    _siteNews.value = news
+                }
+            }
+        }
+        if (hasSession()) parser.parseAccount(document, response.finalUrl)?.let { account ->
             if (cookieStore.currentUsername() != account.username) cookieStore.setCurrentUsername(account.username)
             if (account.avatarUrl.isNotBlank()) cookieStore.setCurrentAvatarUrl(account.avatarUrl)
             if (account.displayName.isNotBlank()) cookieStore.setCurrentDisplayName(account.displayName)
+            cookieStore.setCurrentHasFaPlus(account.hasFaPlus)
         }
         return try {
             val parsed = parse(response.body, response.finalUrl)
-            cache.put(CachedPageEntity(cacheKey, response.body, System.currentTimeMillis()))
+            cache.store(CachedPageEntity(cacheKey, response.body, System.currentTimeMillis()))
             onFresh(parsed)
             RepoResult.Success(parsed)
         } catch (error: ParserDriftException) {

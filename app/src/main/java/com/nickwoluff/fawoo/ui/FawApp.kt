@@ -99,6 +99,8 @@ import com.nickwoluff.fawoo.data.model.ProfileUiState
 import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.data.model.WatchTab
 import com.nickwoluff.fawoo.ui.components.AccountNames
+import com.nickwoluff.fawoo.ui.components.FaPlusDrawerIcon
+import com.nickwoluff.fawoo.ui.components.SiteNewsHintDialog
 import com.nickwoluff.fawoo.ui.components.FeedOptionsContent
 import com.nickwoluff.fawoo.ui.components.OptionsDrawer
 import com.nickwoluff.fawoo.ui.components.UserAvatar
@@ -136,9 +138,11 @@ private val topDestinations = listOf(
 fun FawApp(
     viewModel: FawViewModel,
     initialUri: Uri?,
+    siteNewsUrl: String?,
     openInbox: Boolean,
     onInboxRequestConsumed: () -> Unit,
     onUriRequestConsumed: () -> Unit,
+    onNewsRequestConsumed: () -> Unit,
     updateState: UpdateState,
     onDismissUpdate: () -> Unit,
 ) {
@@ -169,6 +173,8 @@ fun FawApp(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             viewModel.loginCompleted(result.data?.getStringExtra(FaWebActivity.EXTRA_RESULT_USERNAME))
+            navController.currentBackStackEntry?.takeIf { it.destination.hasRoute<Route.Submission>() }
+                ?.savedStateHandle?.set(RETRY_AFTER_VERIFICATION, true)
         }
     }
     val verifyLauncher = rememberLauncherForActivityResult(
@@ -204,6 +210,23 @@ fun FawApp(
             routeFromUri(it)?.let { route -> navController.navigate(route) }
             onUriRequestConsumed()
         }
+    }
+    LaunchedEffect(siteNewsUrl) {
+        val url = siteNewsUrl ?: return@LaunchedEffect
+        val journal = routeFromUri(Uri.parse(url)) as? Route.Journal
+        if (journal != null) {
+            val currentJournal = navController.currentBackStackEntry?.let { entry ->
+                if (entry.destination.hasRoute<Route.Journal>()) entry.toRoute<Route.Journal>() else null
+            }
+            if (currentJournal?.id != journal.id || !currentJournal.fromSiteNews) {
+                navController.navigate(journal.copy(fromSiteNews = true)) {
+                    launchSingleTop = currentJournal?.id == journal.id
+                }
+            }
+        } else if (viewModel.siteNews.value?.url == url) {
+            openWeb(url)
+        }
+        onNewsRequestConsumed()
     }
     val eventMessage by rememberUpdatedState<(AppEvent) -> String> { event ->
         when (event) {
@@ -243,6 +266,7 @@ fun FawApp(
             profile = ownProfile,
             onLoadAccount = { viewModel.loadProfile() },
             onSettings = openSettings,
+            onFaPlus = { openWeb("https://www.furaffinity.net/plus/") },
             snackbar = snackbar,
         ) { modifier, onOpenMenu ->
             NavHost(
@@ -497,6 +521,7 @@ fun FawApp(
                     val route = entry.toRoute<Route.Journal>()
                     val pageModel = hiltViewModel<FawViewModel>()
                     val journal by pageModel.journal.collectAsStateWithLifecycle()
+                    var acknowledged by rememberSaveable { mutableStateOf(false) }
                     RetryAfterVerification(entry) { pageModel.openJournal(route.id) }
                     PredictiveBackPage(entry, currentEntry, theme.predictiveBackEnabled) {
                         JournalScreen(
@@ -508,6 +533,18 @@ fun FawApp(
                             onVerify = verify,
                             onOpenWeb = openWeb,
                         )
+                    }
+                    if (route.fromSiteNews && currentEntry == entry) {
+                        val hideHint by viewModel.hideSiteNewsHint.collectAsStateWithLifecycle(initialValue = null)
+                        if (hideHint == false && !acknowledged) {
+                            SiteNewsHintDialog(
+                                onConfirm = { acknowledged = true },
+                                onDoNotShowAgain = {
+                                    acknowledged = true
+                                    viewModel.hideSiteNewsHint()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -559,6 +596,7 @@ private fun AppShell(
     profile: ProfileUiState,
     onLoadAccount: () -> Unit,
     onSettings: () -> Unit,
+    onFaPlus: () -> Unit,
     snackbar: SnackbarHostState,
     content: @Composable (Modifier, () -> Unit) -> Unit,
 ) {
@@ -612,6 +650,7 @@ private fun AppShell(
                                 .orEmpty().ifBlank { (session as? SessionState.LoggedIn)?.displayName.orEmpty() },
                             centered = true,
                             placeholder = stringResource(R.string.nav_me),
+                            hasFaPlus = account?.hasFaPlus ?: ((session as? SessionState.LoggedIn)?.hasFaPlus == true),
                         )
                         if (session !is SessionState.LoggedIn) {
                             Text(
@@ -636,6 +675,18 @@ private fun AppShell(
                     }
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 28.dp))
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.nav_fa_plus)) },
+                    selected = false,
+                    onClick = {
+                        scope.launch {
+                            drawerState.close()
+                            onFaPlus()
+                        }
+                    },
+                    icon = { FaPlusDrawerIcon() },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.action_settings)) },
                     selected = false,

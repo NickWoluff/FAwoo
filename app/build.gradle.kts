@@ -1,5 +1,10 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     alias(libs.plugins.android.application)
@@ -66,8 +71,24 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+abstract class PackageTerms : DefaultTask() {
+    @get:InputFile abstract val document: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun copyTerms() {
+        document.get().asFile.copyTo(outputDirectory.file("TERMS.md").get().asFile, overwrite = true)
+    }
+}
+
+val packageTerms = tasks.register<PackageTerms>("packageTerms") {
+    document.set(rootProject.layout.projectDirectory.file("TERMS.md"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/assets/terms"))
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(packageTerms, PackageTerms::outputDirectory)
         variant.outputs.forEach { output ->
             output.outputFileName.set(output.versionName.map { "FAwoo-v$it-${variant.name}.apk" })
         }

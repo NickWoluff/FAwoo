@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="nav_fa_plus" translatable="false">FA+</string>
+    <string name="fa_plus_member">FA+ member</string>
+    <string name="site_news_dismiss">Dismiss site news</string>
+    <string name="submission_members_only_title">Registered users only</string>
+    <string name="submission_members_only_message">The creator limits this submission to registered Fur Affinity users. Sign in to view it.</string>
+    <string name="site_news_hint_title">Dismiss an announcement</string>
+    <string name="site_news_hint_message">Touch and hold the announcement card to dismiss it.</string>
+    <string name="site_news_hint_confirm">OK</string>
+    <string name="site_news_hint_dont_show">Don’t show again</string>
+    <string name="site_news_dismiss_failed">Couldn’t dismiss the news on Fur Affinity</string>
     <string name="app_name">FAwoo</string>
     <string name="nav_home">Browse</string>
     <string name="nav_browse">Search</string>
@@ -64,15 +74,13 @@
     <string name="notifications_summary">Check Fur Affinity about once per hour.</string>
     <string name="notification_permission">Enable notification permission</string>
     <string name="cache_title">Storage</string>
-    <string name="cache_clear">Clear cached content</string>
     <string name="cache_cleared">Cache cleared</string>
-    <string name="cache_clear_confirm">Clear stored pages and images?</string>
     <string name="action_clear">Clear</string>
     <string name="about_title">About FAwoo</string>
     <string name="about_version">Version %1$s</string>
-    <string name="about_disclaimer">FAwoo is an unofficial third-party client for learning and personal use. It is not affiliated with, endorsed by, or authorized by Fur Affinity. Content copyright belongs to the original creators.</string>
-    <string name="about_login_note">Login happens on the official Fur Affinity website. FAwoo never receives your password.</string>
-    <string name="about_terms_note">Use FAwoo in accordance with Fur Affinity’s rules and local law. Do not use it for bulk scraping or to impersonate Fur Affinity.</string>
+    <string name="about_disclaimer">FAwoo is an unofficial third-party Fur Affinity client designed for a simple browsing experience. It is intended for personal learning and technical exchange, has no affiliation or cooperation with Fur Affinity, and is for noncommercial use. Works belong to their respective creators. The Fur Affinity name and trademarks belong to their rights holders.</string>
+    <string name="about_login_note">Meet the age requirements and follow Fur Affinity rules and applicable law. Bulk scraping, malicious requests, impersonation, and unauthorized resale are prohibited. Users bear the risks, disputes, and losses arising from use where permitted by law. Please support Fur Affinity and its creators.</string>
+    <string name="about_terms_note">The FAwoo icon was independently drawn by Nick Woluff (@NickWoluff). The artist retains its copyright and reserves permission for reuse. Read the FAwoo Disclaimer and User Agreement for the full terms.</string>
     <string name="disclaimer_title">Unofficial client</string>
     <string name="disclaimer_body">FAwoo is an unofficial third-party client for learning and personal use. It has no affiliation or authorization relationship with Fur Affinity. You will log in only on the official website, and all artwork remains the property of its creators.</string>
     <string name="rating_general">General</string>
@@ -133,6 +141,8 @@
     <string name="developer_nick_woluff">Nick Woluff</string>
     <string name="about_project_support">Project and support</string>
     <string name="about_fa_website">Fur Affinity website</string>
+    <string name="about_project_url">Project page</string>
+    <string name="about_project_star">Like FAwoo? Give the project a star on GitHub.</string>
     <string name="about_notices">Disclaimer and terms</string>
     <string name="profile_overview">Profile</string>
     <string name="scraps_tab">Scraps</string>
@@ -148,7 +158,7 @@
     <string name="stat_ratings">Ratings</string>
     <string name="stat_journals">Journals</string>
     <string name="profile_personal_details">Personal details</string>
-    <string name="profile_recent_followers">Recent followers</string>
+    <string name="profile_recent_followers">New followers</string>
     <string name="profile_recently_viewed">Recently viewed</string>
     <string name="profile_show_more">Show</string>
     <string name="profile_show_less">Hide</string>
@@ -223,4 +233,27 @@
     <string name="version_auto_disabled">Only check manually</string>
     <string name="version_available">FAwoo %1$s is available</string>
     <string name="version_open_release">View release</string>
+    <string name="storage_management">Storage management</string>
+    <string name="cache_cleanup">Cache cleanup</string>
+    <string name="cache_policy">Automatic cleanup rules</string>
+    <string name="cache_clear_now">Clear now</string>
+    <string name="cache_clear_kind">Clear %1$s?</string>
+    <string name="cache_unlimited">Unlimited</string>
+    <string name="cache_mib">%1$d MiB</string>
+    <string name="cache_days">%1$d days</string>
+    <string name="cache_policy_summary">Size limit %1$s · Keep for %2$s</string>
+    <string name="cache_policy_help">Set a limit from 0 to 4096 MiB and a retention period from 0 to 3650 days. Enter 0 to turn off either limit. When over the size limit, the oldest entries are removed first.</string>
+    <string name="cache_limit">Size limit (MiB)</string>
+    <string name="cache_retention">Retention (days)</string>
+    <string name="cache_save">Save</string>
+    <string name="cache_pages">Website page cache</string>
+    <string name="cache_avatars">User avatar cache</string>
+    <string name="cache_images">Image cache</string>
+    <string name="about_references">References</string>
+    <string name="references_intro">Thanks to the following open-source projects and their maintainers for the components and tools used by FAwoo.</string>
+    <string name="references_components">Components</string>
+    <string name="references_upstream_apache">Apache-2.0 upstream</string>
+    <string name="terms_title">FAwoo Disclaimer and User Agreement</string>
+    <string name="terms_agree">I have read and agree</string>
+    <string name="terms_exit">Exit app</string>
 </resources>
