@@ -1,14 +1,15 @@
 package com.nickwoluff.fawoo.data
 
 import android.util.Log
+import android.os.SystemClock
 import com.nickwoluff.fawoo.data.local.CachedPageEntity
 import com.nickwoluff.fawoo.data.local.CacheStorage
 import com.nickwoluff.fawoo.data.model.AppError
 import com.nickwoluff.fawoo.data.model.ContentRating
 import com.nickwoluff.fawoo.data.model.DirectoryPage
-import com.nickwoluff.fawoo.data.model.InboxUiState
 import com.nickwoluff.fawoo.data.model.JournalDetail
 import com.nickwoluff.fawoo.data.model.NoteItem
+import com.nickwoluff.fawoo.data.model.NoteDetail
 import com.nickwoluff.fawoo.data.model.NotificationItem
 import com.nickwoluff.fawoo.data.model.Paged
 import com.nickwoluff.fawoo.data.model.RepoResult
@@ -30,6 +31,7 @@ import com.nickwoluff.fawoo.data.network.CookieStore
 import com.nickwoluff.fawoo.data.network.FaHttpClient
 import com.nickwoluff.fawoo.data.network.FaHttpResponse
 import com.nickwoluff.fawoo.data.network.FaOfflineException
+import com.nickwoluff.fawoo.data.network.FaRateLimitedException
 import com.nickwoluff.fawoo.data.network.FaNewsDismissal
 import com.nickwoluff.fawoo.data.parser.FaParser
 import com.nickwoluff.fawoo.data.parser.ParserDriftException
@@ -38,6 +40,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
 
 @Singleton
@@ -53,6 +57,8 @@ class FaRepository @Inject constructor(
     private var newestNewsResponse = 0L
     private val _siteNews = MutableStateFlow<SiteNews?>(null)
     val siteNews = _siteNews.asStateFlow()
+    private val avatarLookup = Mutex()
+    private val avatarRetryAfter = mutableMapOf<String, Long>()
 
     fun hasSession(): Boolean = cookieStore.hasSession()
 
@@ -108,7 +114,9 @@ class FaRepository @Inject constructor(
                 is RepoResult.Failure -> {
                     if (error == null || response.error is AppError.ChallengeRequired) error = response.error
                     // 两个表单使用同一站点会话。已知受阻时保留缓存，不再请求另一张验证页。
-                    if (response.error is AppError.ChallengeRequired || response.error == AppError.Offline) break
+                    if (response.error is AppError.ChallengeRequired || response.error == AppError.Offline ||
+                        response.error == AppError.RateLimited
+                    ) break
                 }
             }
             if (menus.size == FilterField.entries.size) return FilterCatalog(menus)
@@ -200,21 +208,45 @@ class FaRepository @Inject constructor(
             parser.parseUser(html, username, url)
         }
 
-    suspend fun userAvatar(username: String): String {
+    suspend fun userAvatar(username: String, listedUrl: String = ""): String {
+        if (!username.matches(Regex("[A-Za-z0-9_~.-]+")) || username == "." || username == "..") return listedUrl
         val key = avatarKey(username)
         cache.get(key)?.let { return it.payload }
-        val url = http.absoluteUrl("/user/$username/")
-        val cached = cache.get("user:$username")?.let { page ->
-            runCatching { parser.parseUser(page.payload, username, url) }.getOrNull()
+        if (listedUrl.isNotBlank()) {
+            cache.store(CachedPageEntity(key, listedUrl, System.currentTimeMillis()), onlyIfAbsent = true)
+            return cache.get(key)?.payload ?: listedUrl
         }
-        val profile = cached ?: (fetchParsed("/user/$username/", "user:$username") { html, fetchedUrl ->
-            parser.parseUser(html, username, fetchedUrl)
-        } as? RepoResult.Success)?.value ?: return ""
-        cache.store(CachedPageEntity(key, profile.avatarUrl, System.currentTimeMillis()), onlyIfAbsent = true)
-        return cache.get(key)?.payload ?: profile.avatarUrl
+        return avatarLookup.withLock {
+            cache.get(key)?.let { return@withLock it.payload }
+            val url = http.absoluteUrl("/user/$username/")
+            val cached = cache.get("user:$username")?.let { page ->
+                runCatching { parser.parseUser(page.payload, username, url) }.getOrNull()?.avatarUrl
+            }
+            val avatar = cached?.takeIf(String::isNotBlank)
+                ?: run {
+                    val now = SystemClock.elapsedRealtime()
+                    avatarRetryAfter.entries.removeAll { it.value <= now }
+                    if (key in avatarRetryAfter) return@withLock ""
+                    avatarRetryAfter[key] = now + AVATAR_RETRY_INTERVAL_MS
+                    when (val result = user(username)) {
+                        is RepoResult.Success -> {
+                            avatarRetryAfter.remove(key)
+                            result.value.avatarUrl
+                        }
+                        is RepoResult.Failure -> {
+                            avatarRetryAfter[key] = SystemClock.elapsedRealtime() + AVATAR_RETRY_INTERVAL_MS
+                            return@withLock ""
+                        }
+                    }
+                }
+            cache.store(CachedPageEntity(key, avatar, System.currentTimeMillis()), onlyIfAbsent = true)
+            cache.get(key)?.payload ?: avatar
+        }
     }
 
     private fun avatarKey(username: String) = "avatar:${username.lowercase()}"
+
+    fun observeUserAvatar(username: String) = cache.observeAvatar(avatarKey(username))
 
     private suspend fun storeAvatar(username: String, url: String) {
         if (username.isBlank() || url.isBlank()) return
@@ -300,14 +332,24 @@ class FaRepository @Inject constructor(
         }
 
     suspend fun notifications(): RepoResult<List<NotificationItem>> =
-        fetchParsed("/msg/submissions/", "notifications", requireSession = true) { html, url ->
-            parser.parseNotifications(html, url)
+        fetchParsed("/msg/others/", "activity-notifications", requireSession = true) { html, url ->
+            parser.parseNotifications(html, url, currentUsername().orEmpty())
         }
+
+    suspend fun submissionNotifications(): RepoResult<List<NotificationItem>> =
+        fetchParsed("/msg/submissions/", "notifications", requireSession = true, parse = { html, url ->
+            parser.parseNotifications(html, url)
+        })
 
     suspend fun notes(): RepoResult<List<NoteItem>> =
         fetchParsed("/msg/pms/", "notes", requireSession = true) { html, url ->
             parser.parseNotes(html, url)
         }
+
+    suspend fun note(path: String): RepoResult<NoteDetail> =
+        fetchParsed(path, cacheKey = null, requireSession = true, onFresh = { note ->
+            storeAvatar(note.username, note.avatarUrl)
+        }, parse = parser::parseNote)
 
     suspend fun toggleFavorite(detail: SubmissionDetail): RepoResult<Unit> {
         val form = detail.favoriteForm
@@ -370,7 +412,7 @@ class FaRepository @Inject constructor(
 
     private suspend fun <T> fetchParsed(
         pathOrUrl: String,
-        cacheKey: String,
+        cacheKey: String?,
         requireSession: Boolean = false,
         checkSubmissionVisibility: Boolean = false,
         onFresh: suspend (T) -> Unit = {},
@@ -380,7 +422,7 @@ class FaRepository @Inject constructor(
         val requestRevision = synchronized(newsLock) { ++newsRevision }
         val response = when (val result = safeGet(pathOrUrl)) {
             is RepoResult.Failure -> {
-                val cached = cache.get(cacheKey) ?: return result
+                val cached = cacheKey?.let { cache.get(it) } ?: return result
                 val cachedUrl = http.absoluteUrl(pathOrUrl)
                 return runCatching { parse(cached.payload, cachedUrl) }
                     .fold(
@@ -425,7 +467,7 @@ class FaRepository @Inject constructor(
         }
         return try {
             val parsed = parse(response.body, response.finalUrl)
-            cache.store(CachedPageEntity(cacheKey, response.body, System.currentTimeMillis()))
+            if (cacheKey != null) cache.store(CachedPageEntity(cacheKey, response.body, System.currentTimeMillis()))
             onFresh(parsed)
             RepoResult.Success(parsed)
         } catch (error: ParserDriftException) {
@@ -442,6 +484,8 @@ class FaRepository @Inject constructor(
             RepoResult.Success(http.get(pathOrUrl))
         } catch (_: FaOfflineException) {
             RepoResult.Failure(AppError.Offline)
+        } catch (_: FaRateLimitedException) {
+            RepoResult.Failure(AppError.RateLimited)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -457,6 +501,8 @@ class FaRepository @Inject constructor(
             RepoResult.Success(http.post(pathOrUrl, fields))
         } catch (_: FaOfflineException) {
             RepoResult.Failure(AppError.Offline)
+        } catch (_: FaRateLimitedException) {
+            RepoResult.Failure(AppError.RateLimited)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -471,6 +517,7 @@ class FaRepository @Inject constructor(
 
     private companion object {
         const val FILTER_CATALOG_MAX_AGE_MS = 86_400_000L
+        const val AVATAR_RETRY_INTERVAL_MS = 60_000L
         const val LOG_TAG = "FawooRepository"
     }
 }

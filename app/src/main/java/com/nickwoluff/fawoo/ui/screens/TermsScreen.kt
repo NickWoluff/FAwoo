@@ -3,16 +3,13 @@ package com.nickwoluff.fawoo.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,11 +19,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -35,34 +31,40 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.nickwoluff.fawoo.R
+import com.nickwoluff.fawoo.ui.components.AccentFilterChip
+import com.nickwoluff.fawoo.ui.components.SplitActionDialog
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun TermsDialog(saving: Boolean, failed: Boolean, onExit: () -> Unit, onAccept: () -> Unit) {
     var agreed by rememberSaveable { mutableStateOf(false) }
-    AlertDialog(
+    val maxHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.78f).coerceAtMost(560.dp)
+    SplitActionDialog(
         onDismissRequest = {},
+        modifier = Modifier.heightIn(max = maxHeight),
         title = { Text(stringResource(R.string.terms_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     TermsDocument()
                 }
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(agreed, enabled = !saving, role = Role.Checkbox) { agreed = it }
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = agreed, enabled = !saving, onCheckedChange = null)
-                    Text(stringResource(R.string.terms_agree))
-                }
+                AccentFilterChip(
+                    selected = agreed,
+                    onClick = { agreed = !agreed },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saving,
+                    label = { Text(stringResource(R.string.terms_agree)) },
+                )
                 if (failed) Text(stringResource(R.string.retry_later), color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = onExit, enabled = !saving) { Text(stringResource(R.string.terms_exit)) } },
+        dismissButton = {
+            TextButton(onClick = onExit, enabled = !saving, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.terms_exit))
+            }
+        },
         confirmButton = {
-            Button(onClick = onAccept, enabled = agreed && !saving) {
+            Button(onClick = onAccept, enabled = agreed && !saving, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(R.string.action_continue))
             }
         },

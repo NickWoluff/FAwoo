@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +47,10 @@ class CacheStorage @Inject constructor(
         val category = if (key.startsWith("avatar:")) CacheCategory.AVATARS else CacheCategory.PAGES
         val cutoff = preferences.cachePolicies.first().getValue(category).cutoff(System.currentTimeMillis())
         return pages.get(key)?.takeIf { it.updatedAt > cutoff }
+    }
+
+    fun observeAvatar(key: String) = pages.observe(key).combine(preferences.cachePolicies) { entry, policies ->
+        entry?.takeIf { it.updatedAt > policies.getValue(CacheCategory.AVATARS).cutoff(System.currentTimeMillis()) }?.payload
     }
 
     suspend fun store(entry: CachedPageEntity, onlyIfAbsent: Boolean = false) {

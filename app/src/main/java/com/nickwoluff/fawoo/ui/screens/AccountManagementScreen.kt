@@ -1,7 +1,6 @@
 package com.nickwoluff.fawoo.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +27,8 @@ import com.nickwoluff.fawoo.ui.components.FilledActionIconButton
 import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.ui.components.LoginPrompt
 import com.nickwoluff.fawoo.ui.components.OptionsAction
+import com.nickwoluff.fawoo.ui.components.pageListPadding
+import com.nickwoluff.fawoo.ui.components.pageWindowInsets
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -38,7 +39,7 @@ fun AccountManagementScreen(
     onLogin: () -> Unit,
     onOpenAccountPage: (String) -> Unit,
 ) {
-    Scaffold(topBar = {
+    Scaffold(contentWindowInsets = pageWindowInsets(), topBar = {
         FawTopAppBar(
             title = { Text(stringResource(R.string.account_manage)) },
             actions = { OptionsAction(onOptions) },
@@ -54,7 +55,7 @@ fun AccountManagementScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.padding(padding),
-                contentPadding = PaddingValues(12.dp),
+                contentPadding = pageListPadding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 val sections = listOf(

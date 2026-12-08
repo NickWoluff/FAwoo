@@ -19,6 +19,8 @@ import com.nickwoluff.fawoo.data.model.DetailUiState
 import com.nickwoluff.fawoo.data.model.FeedUiState
 import com.nickwoluff.fawoo.data.model.FilterCatalog
 import com.nickwoluff.fawoo.data.model.InboxUiState
+import com.nickwoluff.fawoo.data.model.InboxTab
+import com.nickwoluff.fawoo.data.model.NoteDetail
 import com.nickwoluff.fawoo.data.model.JournalUiState
 import com.nickwoluff.fawoo.data.model.LoadState
 import com.nickwoluff.fawoo.data.model.ProfileTab
@@ -26,6 +28,7 @@ import com.nickwoluff.fawoo.data.model.ProfileUiState
 import com.nickwoluff.fawoo.data.model.WatchDirection
 import com.nickwoluff.fawoo.data.model.WatchListUiState
 import com.nickwoluff.fawoo.data.model.WatchTab
+import com.nickwoluff.fawoo.data.model.WatchUser
 import com.nickwoluff.fawoo.data.model.RepoResult
 import com.nickwoluff.fawoo.data.model.SearchQuery
 import com.nickwoluff.fawoo.data.model.SessionState
@@ -49,16 +52,20 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 sealed interface AppEvent {
-    data object DownloadStarted : AppEvent
-    data object DownloadCompleted : AppEvent
-    data object DownloadFailed : AppEvent
     data object CommentPosted : AppEvent
     data object ActionFailed : AppEvent
+}
+
+sealed interface DownloadStatus {
+    data class InProgress(val bytes: Long = 0, val total: Long? = null) : DownloadStatus
+    class Finished(val saved: Boolean) : DownloadStatus
 }
 
 @HiltViewModel
@@ -78,6 +85,36 @@ class FawViewModel @Inject constructor(
     val feedOptions = preferences.feedOptions.stateIn(viewModelScope, SharingStarted.Eagerly, FeedOptions())
     val submissionTitles = preferences.submissionTitles.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val siteNews = repository.siteNews
+    val showWatchListAvatars = preferences.showWatchListAvatars
+    val showInboxAvatars = preferences.showInboxAvatars
+
+    fun setShowInboxAvatars(enabled: Boolean) {
+        viewModelScope.launch { preferences.setShowInboxAvatars(enabled) }
+    }
+
+    fun observeUserAvatar(username: String) = repository.observeUserAvatar(username)
+
+    suspend fun loadInboxAvatar(username: String, listedUrl: String) =
+        repository.userAvatar(username, listedUrl)
+
+    private val _note = MutableStateFlow<LoadState<NoteDetail>>(LoadState.Idle)
+    val note = _note.asStateFlow()
+    private var noteJob: Job? = null
+
+    fun openNote(path: String, force: Boolean = false) {
+        if (noteJob?.isActive == true || (!force && _note.value is LoadState.Ready)) return
+        noteJob = viewModelScope.launch {
+            _note.value = LoadState.Loading
+            _note.value = when (val result = repository.note(path)) {
+                is RepoResult.Success -> LoadState.Ready(result.value)
+                is RepoResult.Failure -> LoadState.Failed(result.error)
+            }
+        }
+    }
+
+    fun setShowWatchListAvatars(enabled: Boolean) {
+        viewModelScope.launch { preferences.setShowWatchListAvatars(enabled) }
+    }
     val hideSiteNewsHint = preferences.hideSiteNewsHint
 
     fun hideSiteNewsHint() {
@@ -181,6 +218,9 @@ class FawViewModel @Inject constructor(
     private val _watchList = MutableStateFlow(WatchListUiState())
     val watchList: StateFlow<WatchListUiState> = _watchList.asStateFlow()
     suspend fun loadUserAvatar(username: String): String = repository.userAvatar(username)
+
+    suspend fun loadWatchListAvatar(user: WatchUser): String =
+        repository.userAvatar(user.username, user.avatarUrl)
     private var watchListJob: Job? = null
     private var watchListOwner: String? = null
 
@@ -372,29 +412,35 @@ class FawViewModel @Inject constructor(
         }
     }
 
-    private var inboxJob: Job? = null
+    private val inboxJobs = mutableMapOf<InboxTab, Job>()
 
-    fun loadInbox(force: Boolean = false) {
-        if (!repository.hasSession()) {
-            _inbox.value = InboxUiState(
-                notifications = LoadState.Failed(AppError.SessionExpired),
-                notes = LoadState.Failed(AppError.SessionExpired),
-            )
-            return
+    fun loadInbox(tab: InboxTab, force: Boolean = false) {
+        if (!repository.hasSession() || inboxJobs[tab]?.isActive == true) return
+        val state = _inbox.value
+        val current = when (tab) {
+            InboxTab.NOTIFICATIONS -> state.notifications
+            InboxTab.NOTES -> state.notes
         }
-        if (!force && _inbox.value.notifications !is LoadState.Idle) return
-        if (inboxJob?.isActive == true) return
-        inboxJob = viewModelScope.launch {
-            _inbox.value = InboxUiState(LoadState.Loading, LoadState.Loading)
-            val notifications = when (val result = repository.notifications()) {
-                is RepoResult.Success -> LoadState.Ready(result.value)
-                is RepoResult.Failure -> LoadState.Failed(result.error)
+        if (!force && current !is LoadState.Idle) return
+        inboxJobs[tab] = viewModelScope.launch {
+            when (tab) {
+                InboxTab.NOTIFICATIONS -> {
+                    _inbox.value = _inbox.value.copy(notifications = LoadState.Loading)
+                    val notifications = when (val result = repository.notifications()) {
+                        is RepoResult.Success -> LoadState.Ready(result.value)
+                        is RepoResult.Failure -> LoadState.Failed(result.error)
+                    }
+                    _inbox.value = _inbox.value.copy(notifications = notifications)
+                }
+                InboxTab.NOTES -> {
+                    _inbox.value = _inbox.value.copy(notes = LoadState.Loading)
+                    val notes = when (val result = repository.notes()) {
+                        is RepoResult.Success -> LoadState.Ready(result.value)
+                        is RepoResult.Failure -> LoadState.Failed(result.error)
+                    }
+                    _inbox.value = _inbox.value.copy(notes = notes)
+                }
             }
-            val notes = when (val result = repository.notes()) {
-                is RepoResult.Success -> LoadState.Ready(result.value)
-                is RepoResult.Failure -> LoadState.Failed(result.error)
-            }
-            _inbox.value = InboxUiState(notifications, notes)
         }
     }
 
@@ -610,12 +656,22 @@ class FawViewModel @Inject constructor(
         }
     }
 
+    private val _downloads = MutableStateFlow<Map<String, DownloadStatus>>(emptyMap())
+    val downloads = _downloads.asStateFlow()
+
     fun download(url: String, name: String? = null) {
         if (url.isBlank()) return
+        if (_downloads.value[url] is DownloadStatus.InProgress) return
+        val initial = DownloadStatus.InProgress()
+        _downloads.update { it - url + (url to initial) }
         viewModelScope.launch {
-            _events.emit(AppEvent.DownloadStarted)
-            val result = downloader.download(url, name)
-            _events.emit(if (result.isSuccess) AppEvent.DownloadCompleted else AppEvent.DownloadFailed)
+            val result = downloader.download(url, name) { bytes, total ->
+                _downloads.update { it + (url to DownloadStatus.InProgress(bytes, total)) }
+            }
+            val completed = DownloadStatus.Finished(result.isSuccess)
+            _downloads.update { it + (url to completed) }
+            delay(4_000)
+            _downloads.update { if (it[url] === completed) it - url else it }
         }
     }
 
@@ -708,8 +764,8 @@ class FawViewModel @Inject constructor(
         watchListJob = null
         watchListOwner = null
         _watchList.value = WatchListUiState()
-        inboxJob?.cancel()
-        inboxJob = null
+        inboxJobs.values.forEach { it.cancel() }
+        inboxJobs.clear()
         _selectedTab.value = ProfileTab.ABOUT
         _home.value = FeedUiState()
         _browse.value = FeedUiState()

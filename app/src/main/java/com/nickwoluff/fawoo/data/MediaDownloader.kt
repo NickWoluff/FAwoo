@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import com.nickwoluff.fawoo.data.network.FaHttpClient
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -11,6 +12,8 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 @Singleton
@@ -18,7 +21,11 @@ class MediaDownloader @Inject constructor(
     @ApplicationContext private val context: Context,
     private val http: FaHttpClient,
 ) {
-    suspend fun download(url: String, displayName: String? = null): Result<Uri> = withContext(Dispatchers.IO) {
+    suspend fun download(
+        url: String,
+        displayName: String? = null,
+        onProgress: (bytes: Long, total: Long?) -> Unit,
+    ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
             require(url.startsWith("https://"))
             val fileName = sanitize(displayName ?: url.substringAfterLast('/').substringBefore('?'))
@@ -45,8 +52,26 @@ class MediaDownloader @Inject constructor(
                 http.request(url).use { response ->
                     if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
                     val body = response.body ?: throw IOException("Empty body")
+                    val total = body.contentLength().takeIf { it > 0 }
+                    onProgress(0, total)
                     resolver.openOutputStream(uri)?.use { output ->
-                        body.byteStream().use { input -> input.copyTo(output) }
+                        val input = body.byteStream()
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var written = 0L
+                        var lastUpdate = SystemClock.elapsedRealtime()
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            output.write(buffer, 0, count)
+                            written += count
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastUpdate >= 100) {
+                                onProgress(written, total)
+                                lastUpdate = now
+                            }
+                        }
+                        onProgress(written, total)
                     } ?: throw IOException("Could not open destination")
                 }
                 values.clear()
@@ -57,7 +82,7 @@ class MediaDownloader @Inject constructor(
                 resolver.delete(uri, null, null)
                 throw error
             }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     private fun sanitize(value: String): String =

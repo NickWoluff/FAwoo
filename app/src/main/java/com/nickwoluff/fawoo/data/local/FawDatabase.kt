@@ -9,6 +9,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "page_cache")
 data class CachedPageEntity(
@@ -21,6 +22,9 @@ data class CachedPageEntity(
 interface PageCacheDao {
     @Query("SELECT * FROM page_cache WHERE cacheKey = :key LIMIT 1")
     suspend fun get(key: String): CachedPageEntity?
+
+    @Query("SELECT * FROM page_cache WHERE cacheKey = :key LIMIT 1")
+    fun observe(key: String): Flow<CachedPageEntity?>
 
     @Upsert
     suspend fun put(entity: CachedPageEntity)

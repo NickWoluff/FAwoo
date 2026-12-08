@@ -27,7 +27,6 @@ import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nickwoluff.fawoo.ui.FawApp
-import com.nickwoluff.fawoo.ui.components.ProvideSiteNews
 import com.nickwoluff.fawoo.ui.FawViewModel
 import com.nickwoluff.fawoo.ui.UpdateViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -37,15 +36,12 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var preferences: AppPreferences
     private var pendingInbox by mutableStateOf(false)
     private var pendingUri by mutableStateOf<Uri?>(null)
-    private var pendingNewsUrl by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingInbox = intent.getBooleanExtra(EXTRA_OPEN_INBOX, false)
         pendingUri = intent.data
-        pendingNewsUrl = intent.getStringExtra(EXTRA_OPEN_NEWS)
-        intent.removeExtra(EXTRA_OPEN_NEWS)
         setContent {
             val accepted by preferences.termsAccepted.collectAsStateWithLifecycle(initialValue = null)
             if (accepted != true) {
@@ -79,19 +75,15 @@ class MainActivity : ComponentActivity() {
             val updates = viewModel<UpdateViewModel>()
             val updateState by updates.state.collectAsStateWithLifecycle()
             LaunchedEffect(updates) { updates.checkOnStartup() }
-            ProvideSiteNews(viewModel, onOpen = { pendingNewsUrl = it.url }) {
-                FawApp(
-                    viewModel = viewModel,
-                    initialUri = pendingUri,
-                    siteNewsUrl = pendingNewsUrl,
-                    openInbox = pendingInbox,
-                    onInboxRequestConsumed = { pendingInbox = false },
-                    onUriRequestConsumed = { pendingUri = null },
-                    onNewsRequestConsumed = { pendingNewsUrl = null },
-                    updateState = updateState,
-                    onDismissUpdate = updates::dismiss,
-                )
-            }
+            FawApp(
+                viewModel = viewModel,
+                initialUri = pendingUri,
+                openInbox = pendingInbox,
+                onInboxRequestConsumed = { pendingInbox = false },
+                onUriRequestConsumed = { pendingUri = null },
+                updateState = updateState,
+                onDismissUpdate = updates::dismiss,
+            )
         }
     }
 
@@ -100,12 +92,9 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         pendingInbox = intent.getBooleanExtra(EXTRA_OPEN_INBOX, false)
         pendingUri = intent.data
-        pendingNewsUrl = intent.getStringExtra(EXTRA_OPEN_NEWS)
-        intent.removeExtra(EXTRA_OPEN_NEWS)
     }
 
     companion object {
         const val EXTRA_OPEN_INBOX = "open_inbox"
-        internal const val EXTRA_OPEN_NEWS = "open_news"
     }
 }

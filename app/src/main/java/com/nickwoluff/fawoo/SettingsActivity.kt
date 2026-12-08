@@ -16,11 +16,13 @@ import com.nickwoluff.fawoo.ui.screens.ThemeSettingsScreen
 import com.nickwoluff.fawoo.ui.screens.VersionScreen
 import com.nickwoluff.fawoo.ui.screens.ReferencesScreen
 import com.nickwoluff.fawoo.ui.screens.StorageScreen
+import com.nickwoluff.fawoo.ui.screens.SiteStatusScreen
 import com.nickwoluff.fawoo.ui.screens.TermsScreen
 import com.nickwoluff.fawoo.data.local.CacheStorage
+import com.nickwoluff.fawoo.data.network.SiteAccessIssue
+import com.nickwoluff.fawoo.ui.SiteStatusViewModel
 import com.nickwoluff.fawoo.data.preferences.AppPreferences
 import com.nickwoluff.fawoo.ui.theme.FawTheme
-import com.nickwoluff.fawoo.ui.components.ProvideSiteNews
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -38,11 +40,13 @@ class SettingsActivity : ComponentActivity() {
             val notifications by model.notificationsEnabled.collectAsStateWithLifecycle()
 
             FawTheme(theme) {
-                ProvideSiteNews(model, onOpen = { news ->
-                    startActivity(Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra(MainActivity.EXTRA_OPEN_NEWS, news.url))
-                }) {
+                if (intent.getStringExtra(EXTRA_PAGE) == PAGE_SITE_STATUS) {
+                    val status = viewModel<SiteStatusViewModel>()
+                    val state by status.state.collectAsStateWithLifecycle()
+                    val issue = SiteAccessIssue.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_STATUS_ISSUE) }
+                    SiteStatusScreen(state, issue, status::refresh, ::finish)
+                    return@FawTheme
+                }
                 when (intent.getStringExtra(EXTRA_PAGE)) {
                     PAGE_THEME -> ThemeSettingsScreen(
                         theme = theme,
@@ -75,14 +79,18 @@ class SettingsActivity : ComponentActivity() {
                     else -> SettingsScreen(
                         theme = theme,
                         notificationsEnabled = notifications,
+                        showWatchListAvatars = model.showWatchListAvatars.collectAsStateWithLifecycle(initialValue = false).value,
+                        onShowWatchListAvatars = model::setShowWatchListAvatars,
                         onBack = ::finish,
                         onOpenTheme = { openPage(PAGE_THEME) },
                         onOpenAbout = { openPage(PAGE_ABOUT) },
                         onLanguage = model::setLanguage,
                         onNotifications = model::setNotificationsEnabled,
                         onOpenStorage = { openPage(PAGE_STORAGE) },
+                        onOpenSiteStatus = { startActivity(siteStatusIntent(this)) },
+                        showInboxAvatars = model.showInboxAvatars.collectAsStateWithLifecycle(initialValue = false).value,
+                        onShowInboxAvatars = model::setShowInboxAvatars,
                     )
-                }
                 }
             }
         }
@@ -92,13 +100,20 @@ class SettingsActivity : ComponentActivity() {
         startActivity(Intent(this, SettingsActivity::class.java).putExtra(EXTRA_PAGE, page))
     }
 
-    private companion object {
-        const val EXTRA_PAGE = "settings_page"
-        const val PAGE_THEME = "theme"
-        const val PAGE_ABOUT = "about"
-        const val PAGE_VERSION = "version"
-        const val PAGE_REFERENCES = "references"
-        const val PAGE_TERMS = "terms"
-        const val PAGE_STORAGE = "storage"
+    companion object {
+        fun siteStatusIntent(context: android.content.Context, issue: SiteAccessIssue? = null): Intent =
+            Intent(context, SettingsActivity::class.java)
+                .putExtra(EXTRA_PAGE, PAGE_SITE_STATUS)
+                .putExtra(EXTRA_STATUS_ISSUE, issue?.name)
+
+        private const val EXTRA_PAGE = "settings_page"
+        private const val EXTRA_STATUS_ISSUE = "site_status_issue"
+        private const val PAGE_SITE_STATUS = "site_status"
+        private const val PAGE_THEME = "theme"
+        private const val PAGE_ABOUT = "about"
+        private const val PAGE_VERSION = "version"
+        private const val PAGE_REFERENCES = "references"
+        private const val PAGE_TERMS = "terms"
+        private const val PAGE_STORAGE = "storage"
     }
 }

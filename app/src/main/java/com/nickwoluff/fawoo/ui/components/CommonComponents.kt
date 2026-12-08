@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -59,46 +60,25 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import com.nickwoluff.fawoo.R
+import com.nickwoluff.fawoo.SettingsActivity
 import com.nickwoluff.fawoo.data.model.AppError
 import com.nickwoluff.fawoo.data.model.ContentRating
 import com.nickwoluff.fawoo.data.model.Paged
 import com.nickwoluff.fawoo.data.model.SubmissionCard
 import com.nickwoluff.fawoo.data.model.WatchUser
+import com.nickwoluff.fawoo.data.network.SiteAccessIssue
 
 val LocalShowRatingBadges = compositionLocalOf { true }
 
 internal val StaggeredFeedPadding = 8.dp
-
-private val PetsSymbolFont = FontFamily(Font(R.font.material_symbols_pets, FontWeight.Bold))
-
-@Composable
-fun FaPlusDrawerIcon() {
-    Box(Modifier.size(24.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        Text(
-            text = "\uE91D",
-            style = TextStyle(
-                fontFamily = PetsSymbolFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = with(LocalDensity.current) { 24.dp.toSp() },
-            ),
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -242,7 +222,7 @@ fun SubmissionMasonry(
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(StaggeredFeedPadding),
+        contentPadding = pageListPadding(StaggeredFeedPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalItemSpacing = 8.dp,
     ) {
@@ -310,7 +290,7 @@ fun SubmissionMasonry(
 private fun PaginationControl(loading: Boolean, onLoadMore: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         if (loading) LoadingIndicator()
-        else OutlinedButton(onClick = onLoadMore) {
+        else OutlinedButton(onClick = onLoadMore, shapes = ButtonDefaults.shapes()) {
             Text(stringResource(R.string.more))
         }
     }
@@ -429,8 +409,9 @@ fun LoadingPane(modifier: Modifier = Modifier) {
 fun EmptyPane(
     message: String,
     modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
 ) {
-    Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = alignment) {
         Text(
             text = message,
             style = MaterialTheme.typography.bodyLarge,
@@ -439,6 +420,7 @@ fun EmptyPane(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ErrorPane(
     error: AppError,
@@ -447,11 +429,20 @@ fun ErrorPane(
     onVerify: (String) -> Unit,
     onOpenWeb: (String) -> Unit,
     modifier: Modifier = Modifier,
+    showOpenWebAction: Boolean = true,
 ) {
+    val context = LocalContext.current
+    val siteIssue = when (error) {
+        AppError.Offline -> SiteAccessIssue.OFFLINE
+        AppError.RateLimited -> SiteAccessIssue.RATE_LIMITED
+        is AppError.Network -> SiteAccessIssue.NETWORK
+        else -> null
+    }
     val title = when (error) {
         AppError.Offline -> stringResource(R.string.offline_title)
         AppError.SessionExpired -> stringResource(R.string.session_expired_title)
         AppError.SubmissionMembersOnly -> stringResource(R.string.submission_members_only_title)
+        AppError.RateLimited -> stringResource(R.string.rate_limited_title)
         is AppError.ChallengeRequired -> stringResource(R.string.challenge_title)
         is AppError.ParserChanged -> stringResource(R.string.parser_error_title)
         is AppError.Network -> stringResource(R.string.network_error_title)
@@ -461,6 +452,7 @@ fun ErrorPane(
         AppError.Offline -> stringResource(R.string.offline_message)
         AppError.SessionExpired -> stringResource(R.string.session_expired_message)
         AppError.SubmissionMembersOnly -> stringResource(R.string.submission_members_only_message)
+        AppError.RateLimited -> stringResource(R.string.rate_limited_message)
         is AppError.ChallengeRequired -> stringResource(R.string.challenge_message)
         is AppError.ParserChanged -> stringResource(R.string.parser_error_message)
         is AppError.Network -> stringResource(R.string.network_error_message)
@@ -475,7 +467,7 @@ fun ErrorPane(
             MaterialTheme.colorScheme.onPrimaryContainer
         is AppError.ParserChanged -> MaterialTheme.colorScheme.secondaryContainer to
             MaterialTheme.colorScheme.onSecondaryContainer
-        is AppError.Network -> MaterialTheme.colorScheme.secondaryContainer to
+        is AppError.Network, AppError.RateLimited -> MaterialTheme.colorScheme.secondaryContainer to
             MaterialTheme.colorScheme.onSecondaryContainer
         is AppError.Unknown -> MaterialTheme.colorScheme.errorContainer to
             MaterialTheme.colorScheme.onErrorContainer
@@ -521,32 +513,35 @@ fun ErrorPane(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (error) {
-                    AppError.SessionExpired, AppError.SubmissionMembersOnly -> Button(onClick = onLogin) {
+                    AppError.SessionExpired, AppError.SubmissionMembersOnly -> Button(onClick = onLogin, shapes = ButtonDefaults.shapes()) {
                         Text(stringResource(R.string.action_login))
                     }
                     is AppError.ChallengeRequired -> {
-                        Button(onClick = { onVerify(error.url) }) {
+                        Button(onClick = { onVerify(error.url) }, shapes = ButtonDefaults.shapes()) {
                             Text(stringResource(R.string.action_verify))
                         }
-                        OutlinedButton(onClick = { onOpenWeb(error.url) }) {
+                        if (showOpenWebAction) OutlinedButton(onClick = { onOpenWeb(error.url) }, shapes = ButtonDefaults.shapes()) {
                             Text(stringResource(R.string.action_open_web))
                         }
                     }
-                    is AppError.ParserChanged -> OutlinedButton(onClick = { onOpenWeb(error.url) }) {
-                        Text(stringResource(R.string.action_open_web))
-                    }
-                    is AppError.Network -> {
-                        Button(onClick = onRetry) {
+                    else -> if (error is AppError.ParserChanged && showOpenWebAction) {
+                        OutlinedButton(onClick = { onOpenWeb(error.url) }, shapes = ButtonDefaults.shapes()) {
+                            Text(stringResource(R.string.action_open_web))
+                        }
+                    } else {
+                        Button(onClick = onRetry, shapes = ButtonDefaults.shapes()) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.action_retry))
                         }
-                        OutlinedButton(onClick = { onOpenWeb("https://www.furaffinity.net/") }) {
-                            Text(stringResource(R.string.action_open_web))
-                        }
                     }
-                    else -> Button(onClick = onRetry) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.action_retry))
+                }
+                if (siteIssue != null) {
+                    OutlinedButton(
+                        onClick = { context.startActivity(SettingsActivity.siteStatusIntent(context, siteIssue)) },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.action_check_site_status))
                     }
                 }
             }
@@ -554,6 +549,7 @@ fun ErrorPane(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LoginPrompt(
     onLogin: () -> Unit,
@@ -589,7 +585,7 @@ fun LoginPrompt(
                 stringResource(R.string.login_required_message),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(onClick = onLogin) {
+            Button(onClick = onLogin, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(R.string.action_login))
             }
         }

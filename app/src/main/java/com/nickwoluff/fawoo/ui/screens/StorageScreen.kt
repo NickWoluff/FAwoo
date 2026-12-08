@@ -9,10 +9,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.AlertDialog
+import com.nickwoluff.fawoo.ui.components.SplitActionDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TextFieldLabelPosition
@@ -42,6 +45,7 @@ import com.nickwoluff.fawoo.data.preferences.AppPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun StorageScreen(
     storage: CacheStorage,
@@ -112,12 +116,16 @@ internal fun StorageScreen(
         }
     }
     clear?.let { category ->
-        AlertDialog(
+        SplitActionDialog(
             onDismissRequest = { clear = null },
             title = { Text(stringResource(R.string.cache_clear_kind, stringResource(category.title()))) },
-            dismissButton = { TextButton(onClick = { clear = null }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = {
+                TextButton(onClick = { clear = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
+                Button(shapes = ButtonDefaults.shapes(), onClick = {
                     clear = null
                     runOperation(cleared) { storage.clear(category) }
                 }) { Text(stringResource(R.string.action_clear)) }
@@ -134,6 +142,7 @@ private fun cachePolicySummary(policy: CachePolicy): String {
     return stringResource(R.string.cache_policy_summary, size, age)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CachePolicyDialog(
     category: CacheCategory,
@@ -145,7 +154,7 @@ private fun CachePolicyDialog(
     val age = rememberTextFieldState(policy.days.toString())
     val mib = size.text.toString().toLongOrNull()?.takeIf { it in 0..MAX_CACHE_SIZE_MIB }
     val days = age.text.toString().toLongOrNull()?.takeIf { it in 0..MAX_CACHE_DAYS }
-    AlertDialog(
+    SplitActionDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(category.title())) },
         text = {
@@ -175,9 +184,13 @@ private fun CachePolicyDialog(
                 )
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
         confirmButton = {
-            TextButton(enabled = mib != null && days != null, onClick = {
+            TextButton(enabled = mib != null && days != null, shapes = ButtonDefaults.shapes(), onClick = {
                 if (mib != null && days != null) onSave(CachePolicy(mib, days))
             }) { Text(stringResource(R.string.cache_save)) }
         },

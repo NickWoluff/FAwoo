@@ -12,6 +12,7 @@ import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.data.model.SiteNews
 import com.nickwoluff.fawoo.data.model.JournalDetail
 import com.nickwoluff.fawoo.data.model.NoteItem
+import com.nickwoluff.fawoo.data.model.NoteDetail
 import com.nickwoluff.fawoo.data.model.NotificationItem
 import com.nickwoluff.fawoo.data.model.Paged
 import com.nickwoluff.fawoo.data.model.ProfileLink
@@ -273,7 +274,7 @@ class FaParser @Inject constructor() {
             authorHasFaPlus = authorLink.hasFaPlus(artist),
             authorUsername = authorLink?.attr("href")?.let { faPath(it, baseUrl) }
                 ?.let(USER_PATH::matchEntire)?.groupValues?.get(1).orEmpty(),
-            avatarUrl = avatarUrl(
+            avatarUrl = profileImageUrl(
                 artist?.selectFirst("img.submission-user-icon, img.avatar, img[src*=avatar], img[src*=a.furaffinity.net]"),
                 baseUrl,
             ),
@@ -334,7 +335,13 @@ class FaParser @Inject constructor() {
             "userpage-nav-avatar img, .userpage-nav-avatar img, .user-profile-avatar img, " +
                 ".userpage-avatar img, img.userpage-avatar, img.user-icon, #userpage .avatar img",
         )
-        val banner = document.selectFirst(".userpage-banner img, #userpage-banner img, .user-banner img")
+        val banner = document.select(
+            ".userpage-banner img, #userpage-banner img, .user-banner img",
+        ).firstOrNull { profileImageUrl(it, baseUrl).isNotBlank() }
+            ?: document.selectFirst("#header site-banner img")
+        val mobileBanner = banner?.closest("picture")?.select("source[srcset]")?.firstOrNull {
+            MOBILE_BANNER_MEDIA.containsMatchIn(it.attr("media"))
+        }
         val message = document.select("a[href]").firstOrNull {
             val path = faPath(it.attr("href"), baseUrl)
             path == "/newpm/" || path?.startsWith("/newpm/" + routeUser + "/") == true
@@ -384,8 +391,9 @@ class FaParser @Inject constructor() {
             displayName = header?.selectFirst(
                 "a.c-usernameBlock__displayName, .c-usernameBlockSimple__displayName, .username, h1",
             )?.text().orEmpty().ifBlank { header?.ownText().orEmpty().ifBlank { routeUser } },
-            avatarUrl = avatarUrl(avatar, baseUrl),
-            bannerUrl = absolute(banner?.firstAttr("src", "data-src"), baseUrl),
+            avatarUrl = profileImageUrl(avatar, baseUrl),
+            bannerUrl = profileImageUrl(banner, baseUrl),
+            mobileBannerUrl = profileImageUrl(mobileBanner, baseUrl),
             title = header?.selectFirst(".user-title, .userpage-user-title")?.let { node ->
                 // 官网同一行还包含注册日期和内部 ID。
                 node.clone().apply {
@@ -462,7 +470,7 @@ class FaParser @Inject constructor() {
             ?.text() ?: link.text()
         return WatchUser(
             username, name.trimStart('~', ' ').ifBlank { username },
-            avatarUrl(link.selectFirst("img"), baseUrl), link.hasFaPlus(scope),
+            profileImageUrl(link.selectFirst("img"), baseUrl), link.hasFaPlus(scope),
         )
     }
 
@@ -490,7 +498,7 @@ class FaParser @Inject constructor() {
             author = authorLink.nickname(),
             authorUrl = absolute(authorLink?.attr("href"), baseUrl),
             authorHasFaPlus = authorLink.hasFaPlus(profile ?: authorLink?.parent()),
-            avatarUrl = avatarUrl(
+            avatarUrl = profileImageUrl(
                 document.selectFirst(".journal-header img.avatar") ?: profile?.selectFirst("userpage-nav-avatar img"),
                 baseUrl,
             ),
@@ -500,15 +508,47 @@ class FaParser @Inject constructor() {
         )
     }
 
-    fun parseNotifications(html: String, baseUrl: String): List<NotificationItem> {
+    fun parseNotifications(html: String, baseUrl: String, recipient: String = ""): List<NotificationItem> {
         val document = Jsoup.parse(html, baseUrl)
+        val rows = document.select("ul.message-stream > li")
+        if (rows.isNotEmpty()) return rows.mapNotNull { row ->
+            val section = row.closest("section[id], div[id^=messages-]")?.id().orEmpty()
+            val author = authorLink(row)
+            val username = author?.let(::profileUsername).orEmpty()
+            val kind = section.removePrefix("messages-")
+            val subject = row.select("a[href]").firstOrNull { link ->
+                val path = faPath(link.attr("href"), baseUrl).orEmpty()
+                path.startsWith("/view/") || path.startsWith("/journal/") || path.startsWith("/full/")
+            }
+            val url = when {
+                subject != null -> absolute(subject.attr("href"), baseUrl)
+                kind == "shouts" && USER_NAME.matches(recipient) -> absolute("/user/$recipient/", baseUrl)
+                author != null -> absolute(author.attr("href"), baseUrl)
+                else -> return@mapNotNull null
+            }
+            val title = subject?.text()?.takeIf(String::isNotBlank) ?: author.nickname()
+            if (title.isBlank()) return@mapNotNull null
+            val time = dateText(row).orEmpty()
+            val summary = row.text()
+            NotificationItem(
+                id = "$kind:${row.selectFirst("input[type=checkbox]")?.attr("value").orEmpty()}:$url:$username:$time",
+                title = title,
+                summary = summary,
+                url = url,
+                kind = kind,
+                timestamp = time,
+                titleHasFaPlus = subject == null && author.hasFaPlus(row),
+                username = username,
+                avatarUrl = messageAvatar(row, username, baseUrl),
+            )
+        }.distinctBy { it.id }
         val links = document.select(
             ".notification-list a[href], .message-center a[href], #messages a[href], " +
                 ".section-body a[href^=/view/], .section-body a[href^=/journal/], " +
                 ".section-body a[href^=/user/]",
         )
         return links.mapNotNull { link ->
-            val href = absolute(link.attr("href"), baseUrl)
+            val href = absolute(link.attr("href"), baseUrl).takeIf { faPath(it, baseUrl) != null }.orEmpty()
             val title = link.text().trim().ifBlank {
                 link.attr("title").trim()
             }
@@ -519,6 +559,9 @@ class FaParser @Inject constructor() {
                 href.contains("/user/") -> "shout"
                 else -> "activity"
             }
+            val container = link.closest("li, article, figure") ?: link
+            val author = authorLink(container)
+            val username = author?.let(::profileUsername).orEmpty()
             NotificationItem(
                 id = href.hashCode().toUInt().toString(16),
                 title = title,
@@ -526,27 +569,65 @@ class FaParser @Inject constructor() {
                 url = href,
                 kind = kind,
                 titleHasFaPlus = kind == "shout" && link.hasFaPlus(link.parent()),
+                username = username,
+                avatarUrl = messageAvatar(container, username, baseUrl),
             )
         }.distinctBy { it.url }.take(100)
     }
 
     fun parseNotes(html: String, baseUrl: String): List<NoteItem> {
         val document = Jsoup.parse(html, baseUrl)
-        return document.select("a[href*=/msg/pms/]").mapNotNull { link ->
+        return document.select(
+            "#notes-list a.notelink[href], a[href*=/msg/pms/]",
+        ).mapNotNull { link ->
             val href = absolute(link.attr("href"), baseUrl)
-            val id = Regex("""/msg/pms/(\d+)""").find(href)?.groupValues?.getOrNull(1)
+            val id = faPath(href, baseUrl)?.let(NOTE_PATH::matchEntire)?.groupValues?.get(1)
                 ?: return@mapNotNull null
-            val container = link.closest("li, article, .note, .message") ?: link
-            val sender = authorLink(container)
+            val container = link.closest(".c-noteListItem, tr, li, article, .note, .message") ?: link
+            val sender = authorLink(container.selectFirst(".note-list-sender") ?: container)
+            val username = sender?.let(::profileUsername).orEmpty()
             NoteItem(
                 id = id,
                 subject = link.text().trim().ifBlank { container.text().trim() },
-                sender = sender.nickname(),
+                sender = sender.nickname().ifBlank { container.selectFirst(".user-name-deleted")?.text().orEmpty() },
                 senderHasFaPlus = sender.hasFaPlus(container),
-                preview = container.text().trim().take(240),
+                preview = container.selectFirst(".c-noteListItem__preview, .note-list-preview")?.text()
+                    ?: dateText(container).orEmpty(),
                 url = href,
+                username = username,
+                avatarUrl = messageAvatar(container, username, baseUrl),
             )
         }.distinctBy { it.id }
+    }
+
+    fun parseNote(html: String, baseUrl: String): NoteDetail {
+        val document = Jsoup.parse(html, baseUrl)
+        val header = document.selectFirst(".message-center-note-information.addresses, .message-center-note-information:has(h2)")
+            ?: throw ParserDriftException("Note header missing")
+        val body = document.selectFirst("section .section-body .user-submitted-links")
+            ?: header.closest("section")?.selectFirst(".section-body")
+            ?: throw ParserDriftException("Note body missing")
+        val author = authorLink(header)
+        val avatar = document.selectFirst(".message-center-note-information.avatar img.avatar")
+        return NoteDetail(
+            subject = header.selectFirst("h2")?.text().orEmpty(),
+            sender = author.nickname(),
+            bodyHtml = sanitize(body.html()),
+            username = author?.let(::profileUsername).orEmpty(),
+            avatarUrl = profileImageUrl(avatar, baseUrl),
+        )
+    }
+
+    private fun messageAvatar(row: Element, username: String, baseUrl: String): String {
+        if (username.isBlank()) return ""
+        return row.select("img").firstNotNullOfOrNull { image ->
+            val owner = image.closest("a[href]")?.let(::profileUsername)
+            val url = profileImageUrl(image, baseUrl)
+            url.takeIf {
+                it.isNotBlank() && !image.isFaPlusBadge() &&
+                    (owner.equals(username, true) || (owner == null && image.hasClass("avatar")))
+            }
+        }.orEmpty()
     }
 
     fun parseAccount(html: String, baseUrl: String): SessionState.LoggedIn? {
@@ -568,7 +649,7 @@ class FaParser @Inject constructor() {
         )?.text().orEmpty()
         val accountLink = navLinks.firstOrNull { profileUsername(it).equals(username, true) }
         val accountScope = document.selectFirst("#my-username")
-        return SessionState.LoggedIn(username, avatarUrl(avatar, baseUrl), name, accountLink.hasFaPlus(accountScope))
+        return SessionState.LoggedIn(username, profileImageUrl(avatar, baseUrl), name, accountLink.hasFaPlus(accountScope))
     }
 
     fun parseCurrentUsername(html: String): String? = parseAccount(html, BASE_URL)?.username
@@ -758,7 +839,7 @@ class FaParser @Inject constructor() {
     private fun Element.firstAttr(vararg names: String): String? =
         names.firstNotNullOfOrNull { name -> attr(name).trim().takeIf(String::isNotBlank) }
 
-    private fun avatarUrl(image: Element?, baseUrl: String): String {
+    private fun profileImageUrl(image: Element?, baseUrl: String): String {
         if (image == null) return ""
         val responsive = image.firstAttr("srcset")?.substringBefore(',')?.trim()?.substringBefore(' ')
         return listOf(image.firstAttr("data-src", "data-original"), image.firstAttr("src"), responsive)
@@ -832,6 +913,8 @@ class FaParser @Inject constructor() {
     }
 
     private companion object {
+        val MOBILE_BANNER_MEDIA = Regex("""max-width\s*:\s*799px""", RegexOption.IGNORE_CASE)
+        val NOTE_PATH = Regex("""/msg/pms/(?:\d+/|view/)?(\d+)/?""")
         val MEMBERS_ONLY_NOTICE = Regex(
             """\bthe owner of this (?:page|submission) has elected to make it available to registered users only\b""",
             RegexOption.IGNORE_CASE,

@@ -1,5 +1,6 @@
 package com.nickwoluff.fawoo.ui.components
 
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -35,14 +35,13 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -95,6 +94,7 @@ fun OptionsAction(onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OptionsDrawer(visible: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val hostView = LocalView.current
     val visibility = remember { MutableTransitionState(false) }
     visibility.targetState = visible
     val transition = rememberTransition(visibility, label = "配置抽屉")
@@ -109,9 +109,26 @@ fun OptionsDrawer(visible: Boolean, onDismiss: () -> Unit, content: @Composable 
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
             val view = LocalView.current
+            val window = (view.parent as? DialogWindowProvider)?.window
+            val openBarAppearance = remember(window) { window?.insetsController?.systemBarsAppearance }
             SideEffect {
-                (view.parent as? DialogWindowProvider)?.window
-                    ?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                window?.let {
+                    val exitFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    val barMask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    if (visible) {
+                        openBarAppearance?.let { window.insetsController?.setSystemBarsAppearance(it, barMask) }
+                        window.clearFlags(exitFlags)
+                    } else {
+                        // 窗口仍在绘制收起动画时，立刻恢复下层的系统栏样式和输入。
+                        hostView.windowInsetsController?.systemBarsAppearance?.let { appearance ->
+                            window.insetsController?.setSystemBarsAppearance(appearance, barMask)
+                        }
+                        window.addFlags(exitFlags)
+                    }
+                }
             }
             val scrimColor = MaterialTheme.colorScheme.scrim
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -219,14 +236,14 @@ fun FeedOptionsContent(
     when (catalogError) {
         is AppError.ChallengeRequired -> {
             Text(stringResource(R.string.filter_catalog_verification), style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { onVerifyCatalog(catalogError.url) }) {
+            TextButton(onClick = { onVerifyCatalog(catalogError.url) }, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(R.string.filter_catalog_verify))
             }
         }
         null -> Unit
         else -> {
             Text(stringResource(R.string.filter_catalog_unavailable), style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = onRetryCatalog) { Text(stringResource(R.string.filter_catalog_retry)) }
+            TextButton(onClick = onRetryCatalog, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.filter_catalog_retry)) }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
@@ -253,13 +270,18 @@ fun FeedOptionsContent(
         },
         shape = TextFieldDefaults.roundedShape,
         colors = TextFieldDefaults.tonalColors(),
+        trailingIcon = {
+            FilledTonalIconButton(
+                onClick = addKeyword,
+                modifier = Modifier.padding(end = 4.dp),
+                enabled = keyword.text.isNotBlank(),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_add))
+            }
+        },
         modifier = Modifier.fillMaxWidth(),
     )
-    Button(
-        shapes = ButtonDefaults.shapes(),
-        enabled = keyword.text.isNotBlank(),
-        onClick = addKeyword,
-    ) { Text(stringResource(R.string.action_add)) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         value.blockedTags.sorted().forEach { tag ->
             InputChip(
@@ -296,24 +318,13 @@ private fun RatingFilterRow(selectedRatings: Set<ContentRating>, onChange: (Set<
                         ContentRating.MATURE -> R.string.rating_mature
                         ContentRating.ADULT -> R.string.rating_adult
                     }
-                    FilterChip(
+                    AccentFilterChip(
                         selected = selected,
                         onClick = {
                             onChange(if (selected) selectedRatings - rating else selectedRatings + rating)
                         },
                         label = { Text(stringResource(label)) },
-                        shapes = FilterChipDefaults.shapes(),
-                        leadingIcon = if (selected) {
-                            { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
-                        } else null,
                         contentPadding = PaddingValues(horizontal = 6.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            labelColor = MaterialTheme.colorScheme.onSurface,
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
                     )
                 }
             }

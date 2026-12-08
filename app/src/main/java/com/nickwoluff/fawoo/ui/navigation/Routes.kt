@@ -19,6 +19,7 @@ sealed interface Route {
         val folder: String? = null,
     ) : Route
     @Serializable data class Journal(val id: String, val fromSiteNews: Boolean = false) : Route
+    @Serializable data class Note(val path: String) : Route
 }
 
 val topLevelRoutes = setOf("Home", "Browse", "Watch", "Inbox", "Me")

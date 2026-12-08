@@ -9,7 +9,7 @@ enum class CacheCategory(
 ) {
     PAGES("pages", 64, 30),
     AVATARS("avatars", 32, 90),
-    IMAGES("images", 250, 30),
+    IMAGES("images", 256, 30),
 }
 
 data class CachePolicy(val sizeMiB: Long, val days: Long) {

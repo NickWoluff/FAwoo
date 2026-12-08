@@ -17,7 +17,6 @@ private data class Reference(
 private val components = listOf(
     Reference("Jetpack Compose", "Google · Apache-2.0", "https://developer.android.com/jetpack/compose"),
     Reference("Material 3 Expressive", "Google · Apache-2.0", "https://github.com/androidx/androidx/tree/androidx-main/compose/material3"),
-    Reference("Material Symbols Outlined (Pets)", "Google · Apache-2.0", "https://github.com/google/material-design-icons"),
     Reference("AndroidX", "Google · Apache-2.0", "https://github.com/androidx/androidx"),
     Reference("Kotlin / kotlinx", "JetBrains · Apache-2.0", "https://github.com/JetBrains/kotlin"),
     Reference("Hilt / Dagger", "Google · Apache-2.0", "https://github.com/google/dagger"),

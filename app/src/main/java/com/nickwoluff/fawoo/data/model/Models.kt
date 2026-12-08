@@ -136,6 +136,7 @@ data class UserProfile(
     val journals: String = "",
     val personalDetails: List<SubmissionMetadata> = emptyList(),
     val hasFaPlus: Boolean = false,
+    val mobileBannerUrl: String = "",
 )
 
 @Serializable
@@ -150,6 +151,8 @@ data class WatchListUiState(
 )
 
 enum class WatchTab { ACTIVITY, LIST }
+
+enum class InboxTab { NOTIFICATIONS, NOTES }
 
 @Serializable
 data class ProfileLink(val label: String, val url: String)
@@ -176,6 +179,8 @@ data class NotificationItem(
     val kind: String,
     val timestamp: String = "",
     val titleHasFaPlus: Boolean = false,
+    val username: String = "",
+    val avatarUrl: String = "",
 )
 
 @Serializable
@@ -186,6 +191,16 @@ data class NoteItem(
     val preview: String,
     val url: String,
     val senderHasFaPlus: Boolean = false,
+    val username: String = "",
+    val avatarUrl: String = "",
+)
+
+data class NoteDetail(
+    val subject: String,
+    val sender: String,
+    val bodyHtml: String,
+    val username: String,
+    val avatarUrl: String,
 )
 
 @Serializable
@@ -216,6 +231,7 @@ sealed interface AppError {
     data object Offline : AppError
     data object SessionExpired : AppError
     data object SubmissionMembersOnly : AppError
+    data object RateLimited : AppError
     data class ChallengeRequired(val url: String) : AppError
     data class ParserChanged(val url: String) : AppError
     data class Network(val message: String) : AppError

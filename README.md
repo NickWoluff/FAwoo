@@ -64,4 +64,4 @@ FAwoo 是非官方项目，仅供学习与个人使用。Fur Affinity、作品�
 
 使用条款见 [FAwoo 声明与用户协议](TERMS.md)。第三方组件及其许可证可在应用内「关于 → 引用」查看。
 
-© 2026 Nick Woluff
+© 2026-2027 Nick Woluff. All Rights Reserved.

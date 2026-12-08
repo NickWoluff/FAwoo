@@ -3,6 +3,7 @@ package com.nickwoluff.fawoo.data.network
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import com.nickwoluff.fawoo.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
@@ -13,6 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Dispatcher
+import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -34,11 +37,14 @@ data class FaHttpResponse(
 
 class FaOfflineException : IOException("Offline")
 
+enum class SiteAccessIssue { OFFLINE, RATE_LIMITED, NETWORK }
+
 @Singleton
 class FaHttpClient @Inject constructor(
     @ApplicationContext private val context: Context,
     cookieStore: CookieStore,
     systemProxySelector: SystemProxySelector,
+    private val rateLimit: FaRateLimit,
 ) {
     private val requestLock = Mutex()
     private var lastRequestAt = 0L
@@ -46,9 +52,15 @@ class FaHttpClient @Inject constructor(
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieStore)
         .proxySelector(systemProxySelector)
+        .dispatcher(Dispatcher().apply {
+            // Coil 共享该 Dispatcher，瀑布流可并行显示图片，多个 CDN 域名共用并发额度。
+            maxRequests = 6
+            maxRequestsPerHost = 5
+        })
         .followRedirects(true)
         .followSslRedirects(true)
         .addInterceptor { chain ->
+            rateLimit.check(chain.request().url.host)
             val request = chain.request().newBuilder()
                 .header(
                     "User-Agent",
@@ -59,26 +71,36 @@ class FaHttpClient @Inject constructor(
                 .build()
             chain.proceed(request)
         }
+        .addNetworkInterceptor(rateLimit::interceptExchange)
+        .build()
+
+    private val statusClient = okHttpClient.newBuilder()
+        .cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false)
         .build()
 
     suspend fun get(pathOrUrl: String): FaHttpResponse {
-        if (!isOnline()) throw FaOfflineException()
         val url = absoluteUrl(pathOrUrl)
-        return execute(Request.Builder().url(url).get().build())
+        val request = Request.Builder().url(url).get().build()
+        return execute(request, okHttpClient)
     }
 
     suspend fun post(pathOrUrl: String, fields: Map<String, String>): FaHttpResponse {
-        if (!isOnline()) throw FaOfflineException()
         val body = FormBody.Builder().apply {
             fields.forEach { (name, value) -> add(name, value) }
         }.build()
-        return execute(Request.Builder().url(absoluteUrl(pathOrUrl)).post(body).build())
+        val request = Request.Builder().url(absoluteUrl(pathOrUrl)).post(body).build()
+        return execute(request, okHttpClient)
     }
 
+    suspend fun siteStatus(): FaHttpResponse =
+        execute(Request.Builder().url(STATUS_URL).header("Accept", "application/json").get().build(), statusClient)
+
     suspend fun request(url: String): okhttp3.Response = withContext(Dispatchers.IO) {
-        if (!isOnline()) throw FaOfflineException()
-        throttle()
-        okHttpClient.newCall(Request.Builder().url(absoluteUrl(url)).get().build()).execute()
+        val request = Request.Builder().url(absoluteUrl(url)).get().build()
+        checkOnline()
+        throttle(request)
+        okHttpClient.newCall(request).execute()
     }
 
     fun absoluteUrl(pathOrUrl: String, baseUrl: String = BASE_URL): String {
@@ -92,9 +114,10 @@ class FaHttpClient @Inject constructor(
         }
     }
 
-    private suspend fun execute(request: Request): FaHttpResponse = withContext(Dispatchers.IO) {
-        throttle()
-        okHttpClient.newCall(request).execute().use { response ->
+    private suspend fun execute(request: Request, client: OkHttpClient): FaHttpResponse = withContext(Dispatchers.IO) {
+        checkOnline()
+        throttle(request)
+        client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             FaHttpResponse(
                 requestedUrl = request.url.toString(),
@@ -107,14 +130,20 @@ class FaHttpClient @Inject constructor(
         }
     }
 
-    private suspend fun throttle() {
+    private suspend fun throttle(request: Request) {
+        rateLimit.check(request.url.host)
         requestLock.withLock {
-            val elapsed = System.currentTimeMillis() - lastRequestAt
+            val elapsed = SystemClock.elapsedRealtime() - lastRequestAt
             if (elapsed < MIN_REQUEST_INTERVAL_MS) {
                 delay(MIN_REQUEST_INTERVAL_MS - elapsed)
             }
-            lastRequestAt = System.currentTimeMillis()
+            rateLimit.check(request.url.host)
+            lastRequestAt = SystemClock.elapsedRealtime()
         }
+    }
+
+    private fun checkOnline() {
+        if (!isOnline()) throw FaOfflineException()
     }
 
     private fun isOnline(): Boolean {
@@ -126,6 +155,7 @@ class FaHttpClient @Inject constructor(
 
     companion object {
         const val BASE_URL = "https://www.furaffinity.net/"
+        const val STATUS_URL = "https://status.furaffinity.net/api/v1/status/"
         private const val MIN_REQUEST_INTERVAL_MS = 1_000L
     }
 }

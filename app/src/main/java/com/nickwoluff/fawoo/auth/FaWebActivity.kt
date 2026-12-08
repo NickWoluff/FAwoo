@@ -13,7 +13,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,10 +54,13 @@ import com.nickwoluff.fawoo.BuildConfig
 import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.ui.components.FilledActionIconButton
 import com.nickwoluff.fawoo.data.network.CookieStore
+import com.nickwoluff.fawoo.data.network.FaRateLimit
+import com.nickwoluff.fawoo.data.network.RateLimitedFaWebClient
+import com.nickwoluff.fawoo.data.network.SiteAccessIssue
+import com.nickwoluff.fawoo.SettingsActivity
 import com.nickwoluff.fawoo.data.preferences.AppPreferences
 import com.nickwoluff.fawoo.data.preferences.ThemePreferences
 import com.nickwoluff.fawoo.ui.theme.FawTheme
-import com.nickwoluff.fawoo.ui.navigation.openInBrowser
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import org.json.JSONObject
@@ -68,6 +71,7 @@ import kotlinx.coroutines.launch
 class FaWebActivity : ComponentActivity() {
     @Inject lateinit var cookieStore: CookieStore
     @Inject lateinit var preferences: AppPreferences
+    @Inject lateinit var rateLimit: FaRateLimit
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,6 +89,7 @@ class FaWebActivity : ComponentActivity() {
                 FaWebScreen(
                     allowCompletion = !intent.getBooleanExtra(EXTRA_PAGE_ONLY, false),
                     startUrl = startUrl,
+                    rateLimit = rateLimit,
                     requireLogin = requireLogin,
                     onBack = {
                         setResult(RESULT_CANCELED)
@@ -141,6 +146,7 @@ class FaWebActivity : ComponentActivity() {
 private fun FaWebScreen(
     allowCompletion: Boolean,
     startUrl: String,
+    rateLimit: FaRateLimit,
     requireLogin: Boolean,
     onBack: () -> Unit,
     onComplete: (String?, String?, String) -> Unit,
@@ -150,8 +156,23 @@ private fun FaWebScreen(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var progress by remember { mutableIntStateOf(0) }
     var pageFailed by remember { mutableStateOf(false) }
+    var pageRateLimited by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(false) }
     val complete by rememberUpdatedState(onComplete)
+    val reload = {
+        webView?.let { view ->
+            val url = view.url ?: startUrl
+            if (rateLimit.remainingMillis(Uri.parse(url).host) > 0) {
+                pageRateLimited = true
+                pageFailed = true
+            } else if (pageRateLimited || view.url == null) {
+                view.loadUrl(url.takeIf { isFaWebUrl(Uri.parse(it)) } ?: startUrl)
+            } else {
+                view.reload()
+            }
+        }
+        Unit
+    }
     val back = {
         val view = webView
         if (view?.canGoBack() == true) view.goBack() else onBack()
@@ -169,7 +190,7 @@ private fun FaWebScreen(
                     }
                 },
                 actions = {
-                    FilledActionIconButton(onClick = { webView?.reload() }) {
+                    FilledActionIconButton(onClick = reload) {
                         Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.action_refresh))
                     }
                 },
@@ -199,7 +220,10 @@ private fun FaWebScreen(
                                 progress = newProgress
                             }
                         }
-                        webViewClient = object : WebViewClient() {
+                        webViewClient = object : RateLimitedFaWebClient(rateLimit, onBlocked = {
+                            pageRateLimited = true
+                            pageFailed = true
+                        }) {
                             private var navigation = 0
                             private var completed = false
 
@@ -212,6 +236,7 @@ private fun FaWebScreen(
                                 navigation++
                                 progress = 0
                                 pageFailed = false
+                                pageRateLimited = false
                                 canGoBack = view.canGoBack()
                             }
 
@@ -232,6 +257,7 @@ private fun FaWebScreen(
                                 request: WebResourceRequest,
                                 errorResponse: WebResourceResponse,
                             ) {
+                                super.onReceivedHttpError(view, request, errorResponse)
                                 // 站点可能以 403 返回可交互验证页，保留网页以便用户完成验证。
                                 if (!request.isForMainFrame) return
                                 val isChallenge = errorResponse.responseHeaders.orEmpty().any { (key, value) ->
@@ -303,13 +329,16 @@ private fun FaWebScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(stringResource(R.string.network_error_title))
-                        Text(stringResource(R.string.network_error_message))
-                        Button(onClick = { webView?.reload() }) {
+                        Text(stringResource(if (pageRateLimited) R.string.rate_limited_title else R.string.network_error_title))
+                        Text(stringResource(if (pageRateLimited) R.string.rate_limited_message else R.string.network_error_message))
+                        Button(onClick = reload, shapes = ButtonDefaults.shapes()) {
                             Text(stringResource(R.string.action_retry))
                         }
-                        OutlinedButton(onClick = { context.openInBrowser(webView?.url ?: startUrl) }) {
-                            Text(stringResource(R.string.action_open_web))
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
+                            val issue = if (pageRateLimited) SiteAccessIssue.RATE_LIMITED else SiteAccessIssue.NETWORK
+                            context.startActivity(SettingsActivity.siteStatusIntent(context, issue))
+                        }) {
+                            Text(stringResource(R.string.action_check_site_status))
                         }
                     }
                 }

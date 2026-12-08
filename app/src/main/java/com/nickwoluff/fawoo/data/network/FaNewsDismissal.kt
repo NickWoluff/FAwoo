@@ -8,7 +8,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.nickwoluff.fawoo.data.model.SiteNews
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -24,10 +23,12 @@ import kotlin.coroutines.resume
 class FaNewsDismissal @Inject constructor(
     @ApplicationContext private val context: Context,
     private val cookies: CookieStore,
+    private val rateLimit: FaRateLimit,
 ) {
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun dismiss(news: SiteNews): Boolean = withContext(Dispatchers.Main) {
-        if (!isSitePage(Uri.parse(news.pageUrl))) return@withContext false
+        val uri = Uri.parse(news.pageUrl)
+        if (!isSitePage(uri) || rateLimit.remainingMillis(uri.host) > 0) return@withContext false
         val manager = CookieManager.getInstance()
         cookies.applyToWebView(manager)
         val web = WebView(context)
@@ -37,7 +38,7 @@ class FaNewsDismissal @Inject constructor(
             web.settings.loadsImagesAutomatically = false
             cookies.webUserAgent()?.let { web.settings.userAgentString = it }
             val loaded = CompletableDeferred<Boolean>()
-            web.webViewClient = object : WebViewClient() {
+            web.webViewClient = object : RateLimitedFaWebClient(rateLimit, onBlocked = { loaded.complete(false) }) {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     request.isForMainFrame && !isSitePage(request.url)
 
@@ -54,6 +55,7 @@ class FaNewsDismissal @Inject constructor(
                     request: WebResourceRequest,
                     errorResponse: WebResourceResponse,
                 ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
                     if (request.isForMainFrame) loaded.complete(false)
                 }
             }
@@ -61,6 +63,7 @@ class FaNewsDismissal @Inject constructor(
                 web.loadUrl(news.pageUrl)
                 if (!loaded.await()) return@withTimeoutOrNull false
                 val pageUrl = web.url?.takeIf { isSitePage(Uri.parse(it)) } ?: return@withTimeoutOrNull false
+                if (rateLimit.remainingMillis(Uri.parse(pageUrl).host) > 0) return@withTimeoutOrNull false
                 val before = cookies.readWebCookies(manager, pageUrl)
                 when (web.evaluateNews(news, click = true)) {
                     "\"gone\"" -> return@withTimeoutOrNull true

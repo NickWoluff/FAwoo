@@ -1,37 +1,53 @@
-# Gradle, Kotlin, and Android build output
+# Gradle、Kotlin 和 Android 构建产物
 .gradle/
 .kotlin/
 **/build/
 .externalNativeBuild/
 .cxx/
 /artifacts/
-/tools/
 /app/release/
-captures/
 *.apk
 *.aab
 *.apks
 *.idsig
-*.hprof
 
-# Android Studio and local machine configuration
-.idea/
-*.iml
-local.properties
+# 本地开发工具、调试产物和临时文件
+/tools/
+/logs/
+/tmp/
+/output/
+/screenshots/
+captures/
+*.hprof
+*.trace
+*.perfetto-trace
+*.har
 *.log
 *.tmp
 
-# Signing material and local secrets
+# Android Studio 和本机配置
+.idea/
+*.iml
+local.properties
+
+# 签名文件、凭据和本地应用数据
 *.jks
 *.keystore
 *.p12
 *.pfx
+*.dpapi
 keystore.properties
 signing.properties
 .env
 .env.*
 !.env.example
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
 
-# Operating system files
+# 操作系统元数据
 .DS_Store
 Thumbs.db
+Desktop.ini

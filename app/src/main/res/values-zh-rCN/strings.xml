@@ -1,5 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="show_inbox_avatars">显示消息头像</string>
+    <string name="show_inbox_avatars_confirmation">Fur Affinity 官方通知和私信列表的部分条目不提供头像。开启后，FAwoo 会优先显示已缓存的头像，并为缺少头像且无缓存的条目请求用户资料页。\n为降低官方服务器压力，请求会保持一定间隔，请耐心等待加载。若非必须，建议保持关闭。</string>
+    <string name="site_status_title">站点状态</string>
+    <string name="site_status_access_issue">当前设备无法正常访问 Fur Affinity</string>
+    <string name="site_status_error">暂时无法获取站点状态</string>
+    <string name="site_status_throttled">状态服务正在限制请求，请稍后重试。</string>
+    <string name="site_status_previous">下方显示上次成功获取的报告。</string>
+    <string name="site_status_updated">报告生成于 %1$s</string>
+    <string name="site_status_services">监测服务</string>
+    <string name="site_status_no_events">当前无告警、故障或维护</string>
+    <string name="site_status_alert">告警 · %1$s</string>
+    <string name="site_status_incident">故障 · %1$s</string>
+    <string name="site_status_maintenance_event">维护 · %1$s</string>
+    <string name="site_status_window">%1$s 至 %2$s</string>
+    <string name="action_check_site_status">查询站点状态</string>
+    <string name="site_status_overview">总体状态</string>
+    <string name="site_status_availability">可用率</string>
+    <string name="site_status_24h">过去 24 小时</string>
+    <string name="site_status_72h">过去 72 小时</string>
+    <string name="site_status_7d">过去 7 天</string>
+    <string name="site_status_last_check">上次检查于 %1$s</string>
+    <string name="site_status_up">运行正常</string>
+    <string name="site_status_down">服务中断</string>
+    <string name="site_status_maintenance">维护中</string>
+    <string name="site_status_unknown">状态未知</string>
+    <string name="site_status_investigating">调查中</string>
+    <string name="site_status_identified">已找到原因</string>
+    <string name="site_status_monitoring">观察中</string>
+    <string name="site_status_resolved">已解决</string>
+    <string name="site_status_info">信息</string>
+    <string name="site_status_warning">警告</string>
+    <string name="site_status_critical">严重</string>
+    <string name="download_in_progress">正在保存文件</string>
+    <string name="download_preparing">正在准备下载</string>
+    <string name="download_bytes">已接收 %1$s</string>
+    <string name="settings_section_features">功能</string>
+    <string name="watch_list_avatars">显示关注列表头像</string>
+    <string name="watch_list_avatars_confirmation">Fur Affinity 官方关注列表不提供头像。开启后，FAwoo 会优先显示已缓存的头像，并为缺少缓存的头像请求用户资料页。\n为降低官方服务器压力，请求会保持一定间隔，请耐心等待加载。若非必须，建议保持关闭。</string>
+    <string name="avatar_enable_anyway">仍要开启</string>
+    <string name="rate_limited_title">请求过于频繁</string>
+    <string name="rate_limited_message">Fur Affinity 正在限制请求。应用已暂停站点请求，请稍后重试。</string>
     <string name="fa_plus_member">FA+ 会员</string>
     <string name="site_news_dismiss">关闭站点公告</string>
     <string name="submission_members_only_title">仅注册用户可见</string>
@@ -10,6 +51,7 @@
     <string name="site_news_hint_dont_show">不再提示</string>
     <string name="site_news_dismiss_failed">暂时无法在 Fur Affinity 上关闭这条公告</string>
     <string name="app_name">FAwoo</string>
+    <string name="back_again_to_exit">再返回一次回到桌面</string>
     <string name="nav_home">浏览</string>
     <string name="nav_browse">搜索</string>
     <string name="nav_watch">关注</string>
@@ -23,6 +65,7 @@
     <string name="action_logout">退出登录</string>
     <string name="action_settings">设置</string>
     <string name="action_open_web">在官网打开</string>
+    <string name="action_view_full_image">全屏查看图片</string>
     <string name="action_verify">在浏览器中验证</string>
     <string name="action_download">下载</string>
     <string name="action_share">分享</string>
@@ -43,6 +86,7 @@
     <string name="settings_title">设置</string>
     <string name="settings_section_notifications">通知</string>
     <string name="settings_section_language">语言</string>
+    <string name="settings_section_more">更多</string>
     <string name="search_hint">搜索 Fur Affinity</string>
     <string name="search_empty">可按标题、标签或作者搜索</string>
     <string name="empty_feed">暂时没有内容</string>
@@ -101,7 +145,6 @@
     <string name="gallery_tab">画廊</string>
     <string name="journals_tab">日志</string>
     <string name="about_tab">关于</string>
-    <string name="download_started">已开始下载</string>
     <string name="download_complete">已保存到 Downloads/FAwoo</string>
     <string name="download_failed">下载失败</string>
     <string name="verification_complete">验证完成</string>
@@ -141,7 +184,7 @@
     <string name="about_project_support">项目与支持</string>
     <string name="about_fa_website">Fur Affinity 官网</string>
     <string name="about_project_url">项目地址</string>
-    <string name="about_project_star">喜欢 FAwoo？欢迎到 GitHub 给项目点个 Star</string>
+    <string name="about_project_star">喜欢 FAwoo？给项目点个⭐Star 吧~</string>
     <string name="about_notices">声明</string>
     <string name="profile_overview">简介</string>
     <string name="scraps_tab">草稿</string>

@@ -8,17 +8,22 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -37,6 +43,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -49,29 +56,46 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.nickwoluff.fawoo.ui.components.FawTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.ui.components.FilledActionIconButton
 import com.nickwoluff.fawoo.data.model.FeedUiState
 import com.nickwoluff.fawoo.data.model.InboxUiState
 import com.nickwoluff.fawoo.data.model.LoadState
 import com.nickwoluff.fawoo.data.model.NoteItem
+import com.nickwoluff.fawoo.data.model.NoteDetail
 import com.nickwoluff.fawoo.data.model.NotificationItem
 import com.nickwoluff.fawoo.data.model.ProfileTab
 import com.nickwoluff.fawoo.data.model.ProfileUiState
@@ -87,29 +111,38 @@ import com.nickwoluff.fawoo.ui.components.OptionsAction
 import com.nickwoluff.fawoo.ui.components.OptionsDrawer
 import com.nickwoluff.fawoo.ui.components.RichHtmlText
 import com.nickwoluff.fawoo.ui.components.SubmissionMasonry
+import com.nickwoluff.fawoo.ui.components.pageListPadding
+import com.nickwoluff.fawoo.ui.components.pageWindowInsets
 import com.nickwoluff.fawoo.ui.components.AccountNames
 import com.nickwoluff.fawoo.ui.components.Nickname
 import com.nickwoluff.fawoo.ui.components.UserAvatar
 import com.nickwoluff.fawoo.ui.components.WatchUserAvatar
+import com.nickwoluff.fawoo.data.model.InboxTab
 import com.nickwoluff.fawoo.ui.components.ShowTitlesOption
+import kotlinx.coroutines.flow.Flow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
     state: InboxUiState,
     session: SessionState,
-    onLoad: (Boolean) -> Unit,
+    selectedTab: InboxTab,
+    onSelectTab: (InboxTab) -> Unit,
+    onLoad: (InboxTab, Boolean) -> Unit,
     onOpenMenu: () -> Unit,
     onOptions: () -> Unit,
     onLogin: () -> Unit,
     onVerify: (String) -> Unit,
     onOpenWeb: (String) -> Unit,
+    onOpenMessage: (String) -> Unit = onOpenWeb,
+    avatar: (@Composable (String, String) -> Unit)? = null,
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(session) { onLoad(false) }
+    val account = (session as? SessionState.LoggedIn)?.username
+    LaunchedEffect(account, selectedTab) { if (account != null) onLoad(selectedTab, false) }
     Scaffold(
+        contentWindowInsets = pageWindowInsets(),
         topBar = {
-        FawTopAppBar(
+            FawTopAppBar(
                 title = { Text(stringResource(R.string.inbox_title)) },
                 actions = { OptionsAction(onOptions) },
                 navigationIcon = {
@@ -129,24 +162,24 @@ fun InboxScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
+            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
                 Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    selected = selectedTab == InboxTab.NOTIFICATIONS,
+                    onClick = { onSelectTab(InboxTab.NOTIFICATIONS) },
                     text = { Text(stringResource(R.string.notifications_tab)) },
                 )
                 Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    selected = selectedTab == InboxTab.NOTES,
+                    onClick = { onSelectTab(InboxTab.NOTES) },
                     text = { Text(stringResource(R.string.notes_tab)) },
                 )
             }
-            if (selectedTab == 0) {
+            if (selectedTab == InboxTab.NOTIFICATIONS) {
                 when (val load = state.notifications) {
                     LoadState.Idle, LoadState.Loading -> LoadingPane()
                     is LoadState.Failed -> ErrorPane(
                         error = load.error,
-                        onRetry = { onLoad(true) },
+                        onRetry = { onLoad(InboxTab.NOTIFICATIONS, true) },
                         onLogin = onLogin,
                         onVerify = onVerify,
                         onOpenWeb = onOpenWeb,
@@ -154,8 +187,8 @@ fun InboxScreen(
                     is LoadState.Ready -> if (load.value.isEmpty()) {
                         EmptyPane(stringResource(R.string.empty_feed))
                     } else {
-                        NotificationList(load.value) { item ->
-                            onOpenWeb(item.url)
+                        NotificationList(load.value, avatar) { item ->
+                            onOpenMessage(item.url)
                         }
                     }
                 }
@@ -164,7 +197,7 @@ fun InboxScreen(
                     LoadState.Idle, LoadState.Loading -> LoadingPane()
                     is LoadState.Failed -> ErrorPane(
                         error = load.error,
-                        onRetry = { onLoad(true) },
+                        onRetry = { onLoad(InboxTab.NOTES, true) },
                         onLogin = onLogin,
                         onVerify = onVerify,
                         onOpenWeb = onOpenWeb,
@@ -172,8 +205,8 @@ fun InboxScreen(
                     is LoadState.Ready -> if (load.value.isEmpty()) {
                         EmptyPane(stringResource(R.string.empty_feed))
                     } else {
-                        NoteList(load.value) { item ->
-                            onOpenWeb(item.url)
+                        NoteList(load.value, avatar) { item ->
+                            onOpenMessage(item.url)
                         }
                     }
                 }
@@ -185,11 +218,12 @@ fun InboxScreen(
 @Composable
 private fun NotificationList(
     items: List<NotificationItem>,
+    avatar: (@Composable (String, String) -> Unit)?,
     onClick: (NotificationItem) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+        contentPadding = pageListPadding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(items, key = { it.id }) { item ->
@@ -199,6 +233,7 @@ private fun NotificationList(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
                 ListItem(
+                    leadingContent = if (avatar != null) { { avatar(item.username, item.avatarUrl) } } else null,
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     supportingContent = {
                         if (item.summary.isNotBlank()) {
@@ -206,7 +241,7 @@ private fun NotificationList(
                         }
                     },
                     trailingContent = {
-                        Icon(Icons.Filled.OpenInBrowser, contentDescription = stringResource(R.string.action_open_web))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                     },
                 ) {
                     Nickname(item.title, item.titleHasFaPlus, maxLines = 2)
@@ -219,11 +254,12 @@ private fun NotificationList(
 @Composable
 private fun NoteList(
     items: List<NoteItem>,
+    avatar: (@Composable (String, String) -> Unit)?,
     onClick: (NoteItem) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+        contentPadding = pageListPadding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(items, key = { it.id }) { item ->
@@ -233,18 +269,73 @@ private fun NoteList(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
                 ListItem(
+                    leadingContent = if (avatar != null) { { avatar(item.username, item.avatarUrl) } } else null,
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     supportingContent = {
                         Column {
                             if (item.subject.isNotBlank()) Nickname(item.sender, item.senderHasFaPlus)
-                            Text(item.preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (item.preview.isNotBlank()) Text(item.preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     },
                     trailingContent = {
-                        Icon(Icons.Filled.OpenInBrowser, contentDescription = stringResource(R.string.action_open_web))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                     },
                 ) {
                     if (item.subject.isBlank()) Nickname(item.sender, item.senderHasFaPlus) else Text(item.subject)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun InboxAvatar(
+    username: String,
+    listedUrl: String,
+    observe: (String) -> Flow<String?>,
+    loadAvatar: suspend (String, String) -> String,
+) {
+    if (username.isBlank()) {
+        if (listedUrl.isNotBlank()) UserAvatar(listedUrl, 40.dp)
+        return
+    }
+    val changes = remember(username) { observe(username) }
+    val cached by changes.collectAsStateWithLifecycle(initialValue = null)
+    LaunchedEffect(username, listedUrl) { loadAvatar(username, listedUrl) }
+    UserAvatar(cached?.takeIf(String::isNotBlank) ?: listedUrl, 40.dp)
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun NoteScreen(
+    state: LoadState<NoteDetail>,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onLogin: () -> Unit,
+    onVerify: (String) -> Unit,
+    onOpenNote: () -> Unit,
+    onAuthor: (String) -> Unit,
+) {
+    SettingsPage(R.string.notes_tab, onBack) {
+        when (state) {
+            LoadState.Idle, LoadState.Loading -> LoadingPane()
+            is LoadState.Failed -> ErrorPane(state.error, onRetry, onLogin, onVerify, { onOpenNote() })
+            is LoadState.Ready -> {
+                val note = state.value
+                Text(note.subject, style = MaterialTheme.typography.headlineSmall)
+                Row(
+                    modifier = if (note.username.isBlank()) Modifier else Modifier
+                        .clickable(role = Role.Button) { onAuthor(note.username) }
+                        .minimumInteractiveComponentSize(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UserAvatar(note.avatarUrl, 40.dp)
+                    AccountNames(note.username, note.sender)
+                }
+                RichHtmlText(note.bodyHtml)
+                OutlinedButton(onClick = onOpenNote, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(R.string.action_open_web))
                 }
             }
         }
@@ -283,7 +374,7 @@ fun ProfileScreen(
     LaunchedEffect(username, ownProfile, session) {
         if (signedIn || !ownProfile) onLoad(false)
     }
-    Scaffold(topBar = {
+    Scaffold(contentWindowInsets = pageWindowInsets(), topBar = {
         FawTopAppBar(
             title = {
                 Text(
@@ -382,7 +473,7 @@ fun ProfileScreen(
                         is LoadState.Ready -> if (tabLoad.value.items.isEmpty() && tabLoad.value.nextUrl == null) {
                             EmptyPane(stringResource(R.string.empty_feed))
                         } else if (selectedTab == ProfileTab.JOURNALS) {
-                            LazyColumn(contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyColumn(contentPadding = pageListPadding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(tabLoad.value.items.distinctBy { it.id }, key = { it.id }) { journal ->
                                     Card(
                                         onClick = { onJournal(journal.id) },
@@ -420,6 +511,7 @@ private fun ProfileTab.labelResource(): Int = when (this) {
     ProfileTab.JOURNALS -> R.string.journals_tab
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProfileOverview(
     page: com.nickwoluff.fawoo.data.model.DirectoryPage,
@@ -467,6 +559,7 @@ private fun ProfileOverview(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     profile.contacts.forEach { link ->
                         FilledTonalButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = { onOpenWeb(link.url) },
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -564,6 +657,73 @@ private fun ProfileHeader(
     onLogin: () -> Unit,
     onMessage: (String) -> Unit,
 ) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val bannerUrl = if (maxWidth < 800.dp) profile.mobileBannerUrl.ifBlank { profile.bannerUrl } else profile.bannerUrl
+        var bannerLoaded by remember(bannerUrl) { mutableStateOf(false) }
+        var bannerRatio by remember(bannerUrl) { mutableStateOf(37f / 6f) }
+        val banner = rememberGraphicsLayer()
+        val blurredBanner = rememberGraphicsLayer()
+        var bannerOrigin by remember { mutableStateOf(Offset.Zero) }
+        val backdrop = MaterialTheme.colorScheme.surface
+        val bannerShape = MaterialTheme.shapes.large.copy(
+            bottomStart = CornerSize(0.dp),
+            bottomEnd = CornerSize(0.dp),
+        )
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (bannerUrl.isNotBlank()) {
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().aspectRatio(bannerRatio)
+                        .clip(bannerShape)
+                        .onGloballyPositioned { bannerOrigin = it.positionInRoot() }
+                        .drawWithContent {
+                            banner.record { this@drawWithContent.drawContent() }
+                            drawLayer(banner)
+                            if (!ownProfile && bannerLoaded) {
+                                blurredBanner.renderEffect = BlurEffect(12.dp.toPx(), 12.dp.toPx(), TileMode.Clamp)
+                                blurredBanner.record { drawLayer(banner) }
+                            }
+                        }
+                ) {
+                    AsyncImage(
+                        model = bannerUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.matchParentSize(),
+                        onSuccess = { state ->
+                            val size = state.painter.intrinsicSize
+                            if (size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
+                                bannerRatio = size.width / size.height
+                            }
+                            bannerLoaded = true
+                        },
+                        onError = { bannerLoaded = false },
+                    )
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                        0f to backdrop.copy(alpha = 0.32f),
+                        0.5f to backdrop.copy(alpha = 0.32f),
+                        1f to backdrop,
+                    )))
+                }
+            }
+            ProfileIdentity(
+                profile, ownProfile, signedIn, onToggleWatch, onLogin, onMessage,
+                blurredBanner.takeIf { bannerLoaded }, bannerOrigin,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileIdentity(
+    profile: UserProfile,
+    ownProfile: Boolean,
+    signedIn: Boolean,
+    onToggleWatch: () -> Unit,
+    onLogin: () -> Unit,
+    onMessage: (String) -> Unit,
+    blurredBanner: GraphicsLayer?,
+    bannerOrigin: Offset,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -587,11 +747,14 @@ private fun ProfileHeader(
             Column(
                 modifier = Modifier.widthIn(max = 144.dp),
                 horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(
+                ProfileActionButton(
                     onClick = if (signedIn) onToggleWatch else onLogin,
                     enabled = !signedIn || profile.watchUrl.isNotBlank(),
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    selected = profile.isWatched,
+                    blurredBanner = blurredBanner,
+                    bannerOrigin = bannerOrigin,
                 ) {
                     Icon(
                         if (profile.isWatched) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -601,10 +764,12 @@ private fun ProfileHeader(
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(if (profile.isWatched) R.string.action_unwatch else R.string.action_watch))
                 }
-                OutlinedButton(
+                ProfileActionButton(
                     onClick = { if (signedIn) onMessage(profile.messageUrl) else onLogin() },
                     enabled = !signedIn || profile.messageUrl.isNotBlank(),
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    selected = false,
+                    blurredBanner = blurredBanner,
+                    bannerOrigin = bannerOrigin,
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -613,6 +778,47 @@ private fun ProfileHeader(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ProfileActionButton(
+    onClick: () -> Unit,
+    enabled: Boolean,
+    selected: Boolean,
+    blurredBanner: GraphicsLayer?,
+    bannerOrigin: Offset,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val shape = ButtonDefaults.shape
+    val colors = MaterialTheme.colorScheme
+    var position by remember { mutableStateOf(Offset.Zero) }
+    val backdrop = if (blurredBanner == null) Modifier else Modifier
+        .onGloballyPositioned { position = it.positionInRoot() }
+        .clip(shape)
+        .drawWithContent {
+            val offset = bannerOrigin - position
+            translate(offset.x, offset.y) { drawLayer(blurredBanner) }
+            drawContent()
+        }
+    val container = if (selected) colors.primary else colors.surfaceContainerHighest
+    val opacity = when {
+        blurredBanner == null -> 1f
+        selected -> 0.88f
+        else -> 0.68f
+    }
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp).then(backdrop),
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(shape = shape),
+        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = container.copy(alpha = opacity),
+            contentColor = if (selected) colors.onPrimary else colors.onSurface,
+        ),
+        content = content,
+    )
 }
 
 @Composable

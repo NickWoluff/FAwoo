@@ -6,8 +6,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assert
@@ -16,6 +22,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -23,6 +31,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -33,7 +43,20 @@ import com.nickwoluff.fawoo.data.preferences.PaletteStyle
 import com.nickwoluff.fawoo.data.preferences.ThemeMode
 import com.nickwoluff.fawoo.data.preferences.ThemePreferences
 import com.nickwoluff.fawoo.ui.screens.AboutScreen
+import com.nickwoluff.fawoo.ui.screens.SettingsScreen
+import com.nickwoluff.fawoo.ui.screens.NoteScreen
+import com.nickwoluff.fawoo.ui.screens.SiteStatusScreen
+import com.nickwoluff.fawoo.data.network.SiteAccessIssue
+import com.nickwoluff.fawoo.data.network.SiteMonitor
+import com.nickwoluff.fawoo.data.network.SiteStatus
+import com.nickwoluff.fawoo.ui.SiteStatusState
+import com.nickwoluff.fawoo.ui.DownloadStatus
+import com.nickwoluff.fawoo.ui.components.DownloadProgressCard
 import com.nickwoluff.fawoo.data.model.SiteNews
+import com.nickwoluff.fawoo.data.model.AppError
+import com.nickwoluff.fawoo.data.model.LoadState
+import com.nickwoluff.fawoo.data.model.NoteDetail
+import com.nickwoluff.fawoo.ui.components.ErrorPane
 import com.nickwoluff.fawoo.ui.components.SiteNewsCard
 import com.nickwoluff.fawoo.ui.screens.TermsDialog
 import com.nickwoluff.fawoo.ui.screens.ThemeSettingsScreen
@@ -47,6 +70,150 @@ import org.junit.runner.RunWith
 class SettingsScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun noteAuthorReservesAMinimumTouchTarget() {
+        var openedAuthor: String? = null
+        compose.setContent {
+            FawTheme {
+                NoteScreen(
+                    state = LoadState.Ready(NoteDetail("Sample note", "artist", "", "artist", "")),
+                    onBack = {}, onRetry = {}, onLogin = {}, onVerify = {}, onOpenNote = {},
+                    onAuthor = { openedAuthor = it },
+                )
+            }
+        }
+        compose.onNode(hasText("@artist") and hasClickAction())
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .performClick()
+        compose.runOnIdle { assertTrue(openedAuthor == "artist") }
+    }
+
+    @Test
+    fun moreSectionContainsTheAboutEntry() {
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        var openedAbout = false
+        compose.setContent {
+            FawTheme {
+                SettingsScreen(
+                    theme = ThemePreferences(),
+                    notificationsEnabled = false,
+                    showWatchListAvatars = false,
+                    onShowWatchListAvatars = {},
+                    onBack = {}, onOpenTheme = {}, onOpenAbout = { openedAbout = true }, onLanguage = {},
+                    onNotifications = {}, onOpenStorage = {},
+                )
+            }
+        }
+        val more = compose.onNodeWithText(resources.getString(R.string.settings_section_more))
+        val about = compose.onNodeWithText(resources.getString(R.string.about_title))
+        about.performScrollTo().assertIsDisplayed()
+        more.assertIsDisplayed()
+        assertTrue(more.fetchSemanticsNode().boundsInRoot.bottom <= about.fetchSemanticsNode().boundsInRoot.top)
+        about.performClick()
+        compose.runOnIdle { assertTrue(openedAbout) }
+    }
+
+    @Test
+    fun showsStatusReportAfterAnAccessFailureAndCanRefresh() {
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        var refreshes = 0
+        compose.setContent {
+            FawTheme {
+                SiteStatusScreen(
+                    state = SiteStatusState(status = SiteStatus(
+                        "up", "2026-12-08T07:11:18Z", listOf(SiteMonitor("Main Site", "up", uptimeDay = 99.5)),
+                        emptyList(), emptyList(), emptyList(),
+                    )),
+                    cause = SiteAccessIssue.RATE_LIMITED,
+                    onRefresh = { refreshes++ },
+                    onBack = {},
+                )
+            }
+        }
+        compose.onNodeWithText(resources.getString(R.string.rate_limited_message)).assertIsDisplayed()
+        compose.onNodeWithText("Main Site").assertIsDisplayed()
+        compose.onNodeWithContentDescription(resources.getString(R.string.site_status_24h))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0.995f, 0f..1f)))
+        compose.onNodeWithContentDescription(resources.getString(R.string.site_status_72h)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(resources.getString(R.string.action_refresh)).performClick()
+        compose.runOnIdle { assertTrue(refreshes == 1) }
+    }
+
+    @Test
+    fun rateLimitedErrorOffersSiteStatusWithoutLaunchingItAutomatically() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val resources = instrumentation.targetContext.resources
+        val monitor = instrumentation.addMonitor(
+            SettingsActivity::class.java.name, android.app.Instrumentation.ActivityResult(0, null), true,
+        )
+        var retries = 0
+        try {
+            compose.setContent {
+                FawTheme {
+                    ErrorPane(AppError.RateLimited, { retries++ }, onLogin = {}, onVerify = {}, onOpenWeb = {})
+                }
+            }
+            compose.onNodeWithText(resources.getString(R.string.action_retry)).performClick()
+            compose.runOnIdle {
+                assertTrue(retries == 1)
+                assertTrue(monitor.hits == 0)
+            }
+            compose.onNodeWithText(resources.getString(R.string.action_check_site_status)).performClick()
+            compose.runOnIdle { assertTrue(monitor.hits == 1) }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun downloadCardMovesFromProgressToSaved() {
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        val status = mutableStateOf<DownloadStatus?>(DownloadStatus.InProgress(512, 1024))
+        compose.setContent { FawTheme { DownloadProgressCard(status.value) } }
+        compose.onNodeWithText(resources.getString(R.string.download_in_progress)).assertIsDisplayed()
+        compose.runOnIdle { status.value = DownloadStatus.Finished(saved = true) }
+        compose.onNodeWithText(resources.getString(R.string.download_complete)).assertIsDisplayed()
+        compose.runOnIdle { status.value = null }
+        compose.onNodeWithText(resources.getString(R.string.download_complete)).assertDoesNotExist()
+    }
+
+    @Test
+    fun avatarSettingsRequireConfirmationAndPlaceCancelOnTheRight() {
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        val watchAvatars = mutableStateOf(false)
+        val inboxAvatars = mutableStateOf(false)
+        compose.setContent {
+            FawTheme {
+                SettingsScreen(
+                    theme = ThemePreferences(),
+                    notificationsEnabled = false,
+                    showWatchListAvatars = watchAvatars.value,
+                    onShowWatchListAvatars = { watchAvatars.value = it },
+                    showInboxAvatars = inboxAvatars.value,
+                    onShowInboxAvatars = { inboxAvatars.value = it },
+                    onBack = {}, onOpenTheme = {}, onOpenAbout = {}, onLanguage = {},
+                    onNotifications = {}, onOpenStorage = {},
+                )
+            }
+        }
+        listOf(
+            R.string.watch_list_avatars to R.string.watch_list_avatars_confirmation,
+            R.string.show_inbox_avatars to R.string.show_inbox_avatars_confirmation,
+        ).forEach { (label, message) ->
+            val setting = compose.onNodeWithText(resources.getString(label))
+            setting.assertIsOff().performClick()
+            compose.onNodeWithText(resources.getString(message)).assertIsDisplayed()
+            val cancel = compose.onNodeWithText(resources.getString(R.string.action_cancel))
+            val enable = compose.onNodeWithText(resources.getString(R.string.avatar_enable_anyway))
+            assertTrue(enable.fetchSemanticsNode().boundsInRoot.right <= cancel.fetchSemanticsNode().boundsInRoot.left)
+            cancel.performClick()
+            setting.assertIsOff().performClick()
+            enable.performClick()
+            setting.assertIsOn().performClick().assertIsOff()
+        }
+    }
 
     @Test
     fun siteNewsCanBeDismissedAndReplacedByNewAnnouncement() {
@@ -238,7 +405,9 @@ class SettingsScreenTest {
         }
         val continueButton = compose.onNodeWithText(context.getString(R.string.action_continue))
         continueButton.assertIsNotEnabled()
-        compose.onNodeWithText(context.getString(R.string.terms_agree)).performClick()
+        val exitButton = compose.onNodeWithText(context.getString(R.string.terms_exit))
+        assertTrue(exitButton.fetchSemanticsNode().boundsInRoot.right < continueButton.fetchSemanticsNode().boundsInRoot.left)
+        compose.onNodeWithText(context.getString(R.string.terms_agree)).assertIsNotSelected().performClick().assertIsSelected()
         continueButton.assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(accepted) }
     }

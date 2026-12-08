@@ -14,6 +14,68 @@ class FaParserTest {
     private val base = "https://www.furaffinity.net/"
 
     @Test
+    fun messageRowsKeepTheirOwnDestinationAndAvatar() {
+        val notifications = parser.parseNotifications(
+            """
+            <section id="messages-watches"><ul class="message-stream">
+              <li><a href="/user/viewer/"><img class="avatar" src="//a.furaffinity.net/viewer.gif"></a>
+                  <a href="/user/viewer/">Viewer</a></li>
+            </ul></section>
+            <section id="messages-comments-submission"><ul class="message-stream">
+              <li><a href="/user/artist/">Artist</a>
+                  <a href="/view/42/#cid:10">Artwork</a></li>
+            </ul></section>
+            <section id="messages-journals"><ul class="message-stream">
+              <li><a href="/user/artist/">Artist</a>
+                  <a href="/journal/43/">Journal</a></li>
+            </ul></section>
+            """.trimIndent(),
+            "${base}msg/others/",
+        )
+        assertThat(notifications.map { it.url }).containsExactly(
+            "${base}user/viewer/", "${base}view/42/#cid:10", "${base}journal/43/",
+        ).inOrder()
+        assertThat(notifications.map { it.avatarUrl }).containsExactly(
+            "https://a.furaffinity.net/viewer.gif", "", "",
+        ).inOrder()
+        assertThat(notifications.map { it.username }).containsExactly("viewer", "artist", "artist").inOrder()
+    }
+
+    @Test
+    fun notesUseTheMessageIdRatherThanTheFolderId() {
+        val notes = parser.parseNotes(
+            """
+            <div id="notes-list">
+              <div class="c-noteListItem">
+                <div class="note-list-sender"><a href="/user/artist/"><img src="//a.furaffinity.net/artist.gif">Artist</a></div>
+                <a class="notelink" href="/msg/pms/1/42/#message">First</a>
+              </div>
+              <div class="c-noteListItem">
+                <div class="note-list-sender"><a href="/user/viewer/">Viewer</a></div>
+                <a class="notelink" href="/msg/pms/1/43/#message">Second</a>
+              </div>
+            </div>
+            """.trimIndent(),
+            "${base}msg/pms/",
+        )
+        assertThat(notes.map { it.id }).containsExactly("42", "43").inOrder()
+        assertThat(notes.map { it.username }).containsExactly("artist", "viewer").inOrder()
+        assertThat(notes.map { it.avatarUrl }).containsExactly("https://a.furaffinity.net/artist.gif", "").inOrder()
+        val detail = parser.parseNote(
+            """
+            <section>
+              <div class="message-center-note-information addresses"><h2>First</h2><a href="/user/artist/">Artist</a></div>
+              <div class="section-body"><div class="user-submitted-links">Private message</div></div>
+            </section>
+            """.trimIndent(),
+            notes.first().url,
+        )
+        assertThat(detail.subject).isEqualTo("First")
+        assertThat(detail.username).isEqualTo("artist")
+        assertThat(detail.bodyHtml).isEqualTo("Private message")
+    }
+
+    @Test
     fun journalBodyTakesPrecedenceOverItsDecorativeHeader() {
         val journal = parser.parseJournal(
             """
@@ -138,6 +200,31 @@ class FaParserTest {
         assertThat(detail.commentFields.map { it.name }).containsExactly("f", "action")
         assertThat(detail.comments).hasSize(1)
         assertThat(detail.comments.first().author).isEqualTo("Commenter")
+    }
+
+    @Test
+    fun readsProfileBannerWithTheSiteHeaderAsFallback() {
+        val siteBanner = """
+            <div id="header"><site-banner><picture>
+                <source media="(max-width: 799px)" srcset="//d.furaffinity.net/media/banners/modern/site_mobile.jpg">
+                <source media="(min-width: 800px)" srcset="//d.furaffinity.net/media/banners/modern/site.jpg">
+                <img src="//d.furaffinity.net/media/banners/modern/site.jpg">
+            </picture></site-banner></div>
+        """.trimIndent()
+        val personalBanner = """
+            <div class="userpage-banner">
+                <img src="/placeholder.png" data-src="//a.furaffinity.net/banner/profile.png">
+            </div>
+        """.trimIndent()
+        val pageUrl = "${base}user/example_user/"
+        val siteProfile = parser.parseUser(siteBanner + USER_HTML, "example_user", pageUrl)
+        assertThat(siteProfile.bannerUrl)
+            .isEqualTo("https://d.furaffinity.net/media/banners/modern/site.jpg")
+        assertThat(siteProfile.mobileBannerUrl)
+            .isEqualTo("https://d.furaffinity.net/media/banners/modern/site_mobile.jpg")
+        assertThat(parser.parseUser(siteBanner + personalBanner + USER_HTML, "example_user", pageUrl).bannerUrl)
+            .isEqualTo("https://a.furaffinity.net/banner/profile.png")
+        assertThat(parser.parseUser(USER_HTML, "example_user", pageUrl).bannerUrl).isEmpty()
     }
 
     @Test

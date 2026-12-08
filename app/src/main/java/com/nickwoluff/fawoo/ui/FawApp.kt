@@ -8,7 +8,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -16,21 +21,25 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
@@ -38,9 +47,11 @@ import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
+import com.nickwoluff.fawoo.ui.components.SplitActionDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,14 +59,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Scrim
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,9 +81,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
@@ -94,28 +110,33 @@ import com.nickwoluff.fawoo.ui.screens.UpdateDialog
 import com.nickwoluff.fawoo.SettingsActivity
 import com.nickwoluff.fawoo.auth.FaWebActivity
 import com.nickwoluff.fawoo.data.model.LoadState
+import com.nickwoluff.fawoo.data.model.InboxTab
 import com.nickwoluff.fawoo.data.model.ProfileTab
 import com.nickwoluff.fawoo.data.model.ProfileUiState
 import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.data.model.WatchTab
 import com.nickwoluff.fawoo.ui.components.AccountNames
-import com.nickwoluff.fawoo.ui.components.FaPlusDrawerIcon
+import com.nickwoluff.fawoo.ui.components.DownloadProgressCard
 import com.nickwoluff.fawoo.ui.components.SiteNewsHintDialog
 import com.nickwoluff.fawoo.ui.components.FeedOptionsContent
 import com.nickwoluff.fawoo.ui.components.OptionsDrawer
 import com.nickwoluff.fawoo.ui.components.UserAvatar
 import com.nickwoluff.fawoo.ui.navigation.Route
 import com.nickwoluff.fawoo.ui.navigation.openInBrowser
+import com.nickwoluff.fawoo.ui.navigation.rootBackFeedback
 import com.nickwoluff.fawoo.ui.screens.AccountManagementScreen
 import com.nickwoluff.fawoo.ui.screens.BrowseScreen
 import com.nickwoluff.fawoo.ui.screens.FavoritesScreen
 import com.nickwoluff.fawoo.ui.screens.HomeScreen
 import com.nickwoluff.fawoo.ui.screens.InboxScreen
+import com.nickwoluff.fawoo.ui.screens.NoteScreen
+import com.nickwoluff.fawoo.ui.screens.InboxAvatar
 import com.nickwoluff.fawoo.ui.screens.JournalScreen
 import com.nickwoluff.fawoo.ui.screens.ProfileScreen
 import com.nickwoluff.fawoo.ui.screens.SubmissionScreen
 import com.nickwoluff.fawoo.ui.screens.WatchScreen
 import com.nickwoluff.fawoo.ui.theme.FawTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private data class TopDestination(
@@ -133,16 +154,16 @@ private val topDestinations = listOf(
     TopDestination(Route.Manage, R.string.account_manage, Icons.Filled.ManageAccounts),
 )
 
+private val PredictivePageEasing = CubicBezierEasing(0.4f, 0f, 0.8f, 0.65f)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FawApp(
     viewModel: FawViewModel,
     initialUri: Uri?,
-    siteNewsUrl: String?,
     openInbox: Boolean,
     onInboxRequestConsumed: () -> Unit,
     onUriRequestConsumed: () -> Unit,
-    onNewsRequestConsumed: () -> Unit,
     updateState: UpdateState,
     onDismissUpdate: () -> Unit,
 ) {
@@ -162,9 +183,8 @@ fun FawApp(
     val navController = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val downloadStartedText = stringResource(R.string.download_started)
-    val downloadCompleteText = stringResource(R.string.download_complete)
-    val downloadFailedText = stringResource(R.string.download_failed)
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val downloadStatus = downloads.values.lastOrNull { it is DownloadStatus.InProgress } ?: downloads.values.lastOrNull()
     val commentPostedText = stringResource(R.string.action_comment)
     val actionFailedText = stringResource(R.string.retry_later)
 
@@ -173,7 +193,9 @@ fun FawApp(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             viewModel.loginCompleted(result.data?.getStringExtra(FaWebActivity.EXTRA_RESULT_USERNAME))
-            navController.currentBackStackEntry?.takeIf { it.destination.hasRoute<Route.Submission>() }
+            navController.currentBackStackEntry?.takeIf {
+                it.destination.hasRoute<Route.Submission>() || it.destination.hasRoute<Route.Note>()
+            }
                 ?.savedStateHandle?.set(RETRY_AFTER_VERIFICATION, true)
         }
     }
@@ -211,8 +233,7 @@ fun FawApp(
             onUriRequestConsumed()
         }
     }
-    LaunchedEffect(siteNewsUrl) {
-        val url = siteNewsUrl ?: return@LaunchedEffect
+    val openSiteNews: (String) -> Unit = { url ->
         val journal = routeFromUri(Uri.parse(url)) as? Route.Journal
         if (journal != null) {
             val currentJournal = navController.currentBackStackEntry?.let { entry ->
@@ -226,13 +247,9 @@ fun FawApp(
         } else if (viewModel.siteNews.value?.url == url) {
             openWeb(url)
         }
-        onNewsRequestConsumed()
     }
     val eventMessage by rememberUpdatedState<(AppEvent) -> String> { event ->
         when (event) {
-            AppEvent.DownloadStarted -> downloadStartedText
-            AppEvent.DownloadCompleted -> downloadCompleteText
-            AppEvent.DownloadFailed -> downloadFailedText
             AppEvent.CommentPosted -> commentPostedText
             AppEvent.ActionFailed -> actionFailedText
         }
@@ -260,7 +277,9 @@ fun FawApp(
         val fastSpatialInt = motionScheme.fastSpatialSpec<IntOffset>()
         val fastSpatialFloat = motionScheme.fastSpatialSpec<Float>()
         val fastEffects = motionScheme.fastEffectsSpec<Float>()
+        val rootEnter = fadeIn(motionScheme.slowEffectsSpec())
         AppShell(
+            downloadStatus = downloadStatus,
             navController = navController,
             session = session,
             profile = ownProfile,
@@ -268,6 +287,7 @@ fun FawApp(
             onSettings = openSettings,
             onFaPlus = { openWeb("https://www.furaffinity.net/plus/") },
             snackbar = snackbar,
+            predictiveBackEnabled = theme.predictiveBackEnabled,
         ) { modifier, onOpenMenu ->
             NavHost(
                 navController = navController,
@@ -275,7 +295,7 @@ fun FawApp(
                 modifier = modifier,
                 enterTransition = {
                     if (isRootTransition(initialState, targetState)) {
-                        fadeIn(defaultEffects)
+                        rootEnter
                     } else {
                         fadeIn(defaultEffects) +
                             slideInHorizontally(defaultSpatialInt) { it / 12 } +
@@ -284,7 +304,7 @@ fun FawApp(
                 },
                 exitTransition = {
                     if (isRootTransition(initialState, targetState)) {
-                        fadeOut(fastEffects)
+                        ExitTransition.KeepUntilTransitionsFinished
                     } else {
                         fadeOut(fastEffects) +
                             slideOutHorizontally(fastSpatialInt) { -it / 16 } +
@@ -293,7 +313,7 @@ fun FawApp(
                 },
                 popEnterTransition = {
                     if (isRootTransition(initialState, targetState)) {
-                        fadeIn(defaultEffects)
+                        rootEnter
                     } else {
                         fadeIn(defaultEffects) +
                             slideInHorizontally(defaultSpatialInt) { -it / 12 } +
@@ -302,7 +322,7 @@ fun FawApp(
                 },
                 popExitTransition = {
                     if (isRootTransition(initialState, targetState)) {
-                        fadeOut(fastEffects)
+                        fadeOut(motionScheme.slowEffectsSpec())
                     } else {
                         fadeOut(fastEffects) +
                             slideOutHorizontally(fastSpatialInt) { it / 16 } +
@@ -310,21 +330,27 @@ fun FawApp(
                     }
                 },
                 predictivePopEnterTransition = {
-                    if (theme.predictiveBackEnabled) fadeIn(defaultEffects) else EnterTransition.None
+                    EnterTransition.None
                 },
                 predictivePopExitTransition = { edge ->
                     if (theme.predictiveBackEnabled) {
-                        scaleOut(defaultSpatialFloat, targetScale = 0.9f) +
-                            slideOutHorizontally(defaultSpatialInt) { width ->
-                                if (edge == androidx.navigationevent.NavigationEvent.EDGE_RIGHT) -width / 12 else width / 12
+                        // 手势进度用于定位动画时间，使用起步较缓的曲线跟随手指。
+                        scaleOut(tween(240, easing = PredictivePageEasing), targetScale = 0.94f) +
+                            slideOutHorizontally(tween(240, easing = PredictivePageEasing)) { width ->
+                                if (edge == androidx.navigationevent.NavigationEvent.EDGE_RIGHT) -width / 20 else width / 20
                             }
                     } else ExitTransition.None
                 },
             ) {
                 composable<Route.Home> { entry ->
                     RetryAfterVerification(entry) { viewModel.loadHome(true) }
+                    val news by viewModel.siteNews.collectAsStateWithLifecycle()
+                    val dismissing by viewModel.dismissingNews.collectAsStateWithLifecycle()
                     HomeScreen(
                         state = visibleHome,
+                        news = news?.takeUnless { it.url == dismissing?.url && it.text == dismissing?.text },
+                        onOpenNews = { openSiteNews(it.url) },
+                        onDismissNews = viewModel::dismissNews,
                         showTitles = submissionTitles ?: false,
                         onLoad = viewModel::loadHome,
                         onLoadMore = viewModel::loadMoreHome,
@@ -353,6 +379,7 @@ fun FawApp(
                 }
                 composable<Route.Watch> { entry ->
                     val watchTab by viewModel.watchTab.collectAsStateWithLifecycle()
+                    val showAvatars by viewModel.showWatchListAvatars.collectAsStateWithLifecycle(initialValue = false)
                     RetryAfterVerification(entry) {
                         if (watchTab == WatchTab.LIST) viewModel.loadWatchList(true) else viewModel.loadWatch(true)
                     }
@@ -374,21 +401,54 @@ fun FawApp(
                         onLoadWatchList = viewModel::loadWatchList,
                         onLoadMoreWatchList = viewModel::loadMoreWatchList,
                         onProfile = { navController.navigate(Route.User(it)) },
-                        loadAvatar = viewModel::loadUserAvatar,
+                        loadAvatar = viewModel::loadWatchListAvatar.takeIf { showAvatars },
                     )
                 }
                 composable<Route.Inbox> { entry ->
-                    RetryAfterVerification(entry) { viewModel.loadInbox(true) }
+                    var tab by rememberSaveable { mutableStateOf(InboxTab.NOTIFICATIONS) }
+                    val showAvatars by viewModel.showInboxAvatars.collectAsStateWithLifecycle(initialValue = false)
+                    RetryAfterVerification(entry) { viewModel.loadInbox(tab, true) }
                     InboxScreen(
                         state = inbox,
                         session = session,
+                        selectedTab = tab,
+                        onSelectTab = { tab = it },
                         onLoad = viewModel::loadInbox,
                         onOpenMenu = onOpenMenu,
                         onOptions = openOptions,
                         onLogin = login,
                         onVerify = verify,
                         onOpenWeb = openWeb,
+                        onOpenMessage = { url ->
+                            val route = routeFromUri(Uri.parse(url))
+                            if (route != null && route != Route.Inbox) navController.navigate(route)
+                            else if (route == null) accountWeb(url)
+                        },
+                        avatar = if (showAvatars) {
+                            { username, url ->
+                                InboxAvatar(username, url, viewModel::observeUserAvatar, viewModel::loadInboxAvatar)
+                            }
+                        } else null,
                     )
+                }
+                composable<Route.Note> { entry ->
+                    val route = entry.toRoute<Route.Note>()
+                    val pageModel = hiltViewModel<FawViewModel>()
+                    val note by pageModel.note.collectAsStateWithLifecycle()
+                    val url = "https://www.furaffinity.net${route.path}"
+                    LaunchedEffect(route.path) { pageModel.openNote(route.path) }
+                    RetryAfterVerification(entry) { pageModel.openNote(route.path, true) }
+                    PredictiveBackPage(entry, currentEntry, theme.predictiveBackEnabled) {
+                        NoteScreen(
+                            state = note,
+                            onBack = { navController.popBackStack() },
+                            onRetry = { pageModel.openNote(route.path, true) },
+                            onLogin = login,
+                            onVerify = verify,
+                            onOpenNote = { accountWeb(url) },
+                            onAuthor = { navController.navigate(Route.User(it)) },
+                        )
+                    }
                 }
                 composable<Route.Me> { entry ->
                     RetryAfterVerification(entry) { viewModel.loadProfile(null, force = true) }
@@ -569,17 +629,17 @@ fun FawApp(
             UpdateDialog(update, onDismissUpdate)
         }
         if (confirmLogout) {
-            AlertDialog(
+            SplitActionDialog(
                 onDismissRequest = { confirmLogout = false },
                 title = { Text(stringResource(R.string.action_logout)) },
                 text = { Text(stringResource(R.string.logout_confirm)) },
                 dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { confirmLogout = false }) {
+                    androidx.compose.material3.TextButton(onClick = { confirmLogout = false }, shapes = ButtonDefaults.shapes()) {
                         Text(stringResource(R.string.action_cancel))
                     }
                 },
                 confirmButton = {
-                    Button(onClick = {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = {
                         confirmLogout = false
                         viewModel.logout()
                     }) { Text(stringResource(R.string.action_logout)) }
@@ -589,8 +649,10 @@ fun FawApp(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppShell(
+    downloadStatus: DownloadStatus?,
     navController: NavHostController,
     session: SessionState,
     profile: ProfileUiState,
@@ -598,38 +660,70 @@ private fun AppShell(
     onSettings: () -> Unit,
     onFaPlus: () -> Unit,
     snackbar: SnackbarHostState,
+    predictiveBackEnabled: Boolean,
     content: @Composable (Modifier, () -> Unit) -> Unit,
 ) {
     val backStack by navController.currentBackStackEntryAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val exitSnackbar = remember { SnackbarHostState() }
+    val drawerMotion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    var closingDrawer by remember { mutableStateOf(false) }
+    var drawerWidth by remember { mutableIntStateOf(0) }
+    var selectedDrawerRoute by remember { mutableStateOf<Route?>(null) }
+    val drawerVisible = closingDrawer || drawerState.isOpen ||
+        drawerState.targetValue != DrawerValue.Closed || drawerState.isAnimationRunning
+    val rootBackModifier = rootBackFeedback(
+        rootEntryId = backStack?.id?.takeIf { !drawerVisible && navController.previousBackStackEntry == null },
+        showGestureMotion = predictiveBackEnabled,
+        snackbar = exitSnackbar,
+    )
     val selectedRoute = backStack?.destination
+    val selection = updateTransition(
+        selectedDrawerRoute ?: topDestinations.firstOrNull { selectedRoute?.hasRoute(it.route::class) == true }?.route,
+        label = "切换侧栏选中项",
+    )
     val username = (session as? SessionState.LoggedIn)?.username.orEmpty()
     val account = (profile.loadState as? LoadState.Ready)?.value?.profile
         ?.takeIf { session is SessionState.LoggedIn && it.username.equals(username, ignoreCase = true) }
     LaunchedEffect(drawerState.targetValue, session) {
         if (drawerState.targetValue == DrawerValue.Open && session is SessionState.LoggedIn) onLoadAccount()
     }
-    val openDestination: (Route) -> Unit = { route ->
+    @Suppress("DEPRECATION") // DrawerState.close() 使用固定的快速效果，无法指定空间动效。
+    fun closeDrawer(openActivity: (() -> Unit)? = null) {
+        if (closingDrawer || drawerState.targetValue != DrawerValue.Open) return
+        closingDrawer = true
         scope.launch {
-            drawerState.close()
-            if (selectedRoute?.hasRoute(route::class) != true) navigateTop(navController, route)
+            try {
+                if (openActivity != null) delay(120)
+                openActivity?.invoke()
+                drawerState.animateTo(DrawerValue.Closed, drawerMotion)
+            } finally {
+                closingDrawer = false
+                selectedDrawerRoute = null
+            }
         }
     }
-    val openSettingsFromDrawer: () -> Unit = {
-        scope.launch {
-            drawerState.close()
-            onSettings()
+    val openDestination: (Route) -> Unit = { route ->
+        if (!closingDrawer && drawerState.targetValue == DrawerValue.Open) {
+            selectedDrawerRoute = route
+            closeDrawer()
+            if (navController.currentDestination?.hasRoute(route::class) != true) {
+                navigateTop(navController, route)
+            }
         }
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed,
+        scrimColor = Color.Unspecified,
+        // 避免拖动组件在动画期间抢占抽屉菜单的点击。
+        gesturesEnabled = drawerState.isOpen && !drawerState.isAnimationRunning && !closingDrawer,
         drawerContent = {
             ModalDrawerSheet(
                 drawerState = drawerState,
-                modifier = Modifier.widthIn(max = 280.dp).fillMaxWidth(0.8f),
+                modifier = Modifier.widthIn(max = 280.dp).fillMaxWidth(0.8f)
+                    .onSizeChanged { drawerWidth = it.width },
             ) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height(12.dp))
@@ -665,9 +759,10 @@ private fun AppShell(
                     Spacer(Modifier.height(8.dp))
                     topDestinations.forEach { destination ->
                         val label = stringResource(destination.label)
-                        NavigationDrawerItem(
+                        AnimatedDrawerItem(
                             label = { Text(label) },
-                            selected = selectedRoute?.hasRoute(destination.route::class) == true,
+                            route = destination.route,
+                            selection = selection,
                             onClick = { openDestination(destination.route) },
                             icon = { Icon(destination.icon, contentDescription = null) },
                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -678,19 +773,14 @@ private fun AppShell(
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.nav_fa_plus)) },
                     selected = false,
-                    onClick = {
-                        scope.launch {
-                            drawerState.close()
-                            onFaPlus()
-                        }
-                    },
-                    icon = { FaPlusDrawerIcon() },
+                    onClick = { closeDrawer(openActivity = onFaPlus) },
+                    icon = { Icon(Icons.Filled.Pets, contentDescription = null) },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.action_settings)) },
                     selected = false,
-                    onClick = openSettingsFromDrawer,
+                    onClick = { closeDrawer(openActivity = onSettings) },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
@@ -699,20 +789,47 @@ private fun AppShell(
     ) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbarHost = {
+                Column(Modifier.navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    DownloadProgressCard(
+                        downloadStatus,
+                        Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                    SnackbarHost(snackbar)
+                    SnackbarHost(exitSnackbar) { data ->
+                        Surface(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).widthIn(max = 440.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowElevation = 4.dp,
+                        ) {
+                            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(data.visuals.message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
         ) { padding ->
             Box(Modifier.fillMaxSize()) {
-                content(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                content(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).then(rootBackModifier)) {
                     scope.launch { drawerState.open() }
                 }
-                if (drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed ||
-                    drawerState.isAnimationRunning
-                ) {
-                    // 官方遮罩在抽屉尚未完全展开时不接收点击。
-                    Box(
-                        Modifier.matchParentSize().zIndex(1f).pointerInput(drawerState) {
-                            detectTapGestures { scope.launch { drawerState.close() } }
+                BackHandler(enabled = drawerVisible && drawerState.targetValue == DrawerValue.Closed) {}
+                if (drawerVisible) {
+                    Scrim(
+                        contentDescription = stringResource(R.string.close),
+                        onClick = if (!closingDrawer && drawerState.targetValue == DrawerValue.Open) {
+                            { closeDrawer() }
+                        } else null,
+                        alpha = {
+                            if (drawerWidth == 0 || !drawerState.currentOffset.isFinite()) 0f
+                            else 1f + drawerState.currentOffset / drawerWidth
                         },
+                        color = DrawerDefaults.scrimColor,
                     )
                 }
             }
@@ -720,6 +837,50 @@ private fun AppShell(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AnimatedDrawerItem(
+    label: @Composable () -> Unit,
+    route: Route,
+    selection: Transition<Route?>,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val opacity by selection.animateFloat({ motion.slowEffectsSpec() }, label = "侧栏选中色") {
+        if (it == route) 1f else 0f
+    }
+    val widthScale by selection.animateFloat({ motion.defaultSpatialSpec() }, label = "侧栏指示条展开") {
+        if (it == route) 1f else 0.72f
+    }
+    val foreground = lerp(scheme.onSurfaceVariant, scheme.onSecondaryContainer, opacity.coerceIn(0f, 1f))
+    Box(modifier) {
+        Box(Modifier.matchParentSize()
+            .graphicsLayer {
+                alpha = opacity.coerceIn(0f, 1f)
+                scaleX = widthScale.coerceAtMost(1f)
+                shape = CircleShape
+                clip = true
+            }
+            .background(scheme.secondaryContainer))
+        NavigationDrawerItem(
+            label = label,
+            selected = selection.targetState == route,
+            onClick = onClick,
+            icon = icon,
+            colors = NavigationDrawerItemDefaults.colors(
+                selectedContainerColor = Color.Transparent,
+                unselectedContainerColor = Color.Transparent,
+                selectedIconColor = foreground,
+                unselectedIconColor = foreground,
+                selectedTextColor = foreground,
+                unselectedTextColor = foreground,
+            ),
+        )
+    }
+}
 
 private fun isRootTransition(from: NavBackStackEntry, to: NavBackStackEntry): Boolean {
     fun isRoot(entry: NavBackStackEntry) = entry.destination.hasRoute<Route.Me>() ||
@@ -804,7 +965,15 @@ private fun routeFromUri(uri: Uri): Route? {
     return when (section) {
         "view", "full" -> value.takeIf { it.all(Char::isDigit) }?.let { Route.Submission(it) }
         "journal" -> value.takeIf { it.all(Char::isDigit) }?.let { Route.Journal(it) }
-        "msg" -> Route.Inbox.takeIf { value == "pms" && segments.size == 2 }
+        "msg" -> when {
+            value != "pms" -> null
+            segments.size == 2 -> Route.Inbox
+            segments.size == 3 && segments[2].all(Char::isDigit) ->
+                Route.Note("/msg/pms/${segments[2]}/")
+            segments.size == 4 && (segments[2] == "view" || segments[2].all(Char::isDigit)) &&
+                segments[3].all(Char::isDigit) -> Route.Note("/msg/pms/${segments[2]}/${segments[3]}/")
+            else -> null
+        }
         "user", "gallery", "scraps", "favorites", "journals" -> {
             if (!value.matches(Regex("[A-Za-z0-9_~.-]+")) || value == "." || value == "..") return null
             val tab = when (section) {

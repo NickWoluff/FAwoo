@@ -31,7 +31,7 @@ class NotificationWorker(
         val app = FawApplication.instance
         if (!app.preferences.termsAccepted.first() || !app.repository.hasSession()) return Result.success()
 
-        return when (val result = app.repository.notifications()) {
+        return when (val result = app.repository.submissionNotifications()) {
             is RepoResult.Failure -> {
                 if (result.error is AppError.ChallengeRequired) notifyChallenge()
                 if (result.error is AppError.Network || result.error is AppError.Offline) {

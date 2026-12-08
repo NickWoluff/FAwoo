@@ -15,12 +15,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickwoluff.fawoo.data.parser.FaParser
 import com.nickwoluff.fawoo.data.model.DirectoryPage
 import com.nickwoluff.fawoo.data.model.FeedUiState
+import com.nickwoluff.fawoo.data.model.InboxTab
+import com.nickwoluff.fawoo.data.model.InboxUiState
 import com.nickwoluff.fawoo.data.model.LoadState
 import com.nickwoluff.fawoo.data.model.Paged
 import com.nickwoluff.fawoo.data.model.ProfileTab
 import com.nickwoluff.fawoo.data.model.ProfileUiState
 import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.ui.screens.ProfileScreen
+import com.nickwoluff.fawoo.ui.screens.InboxScreen
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickwoluff.fawoo.data.model.FilterChoice
 import com.nickwoluff.fawoo.data.model.FilterField
@@ -40,6 +43,28 @@ import kotlin.math.abs
 class OptionsDrawerTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun inboxOnlyRequestsNotesAfterOpeningTheirTab() {
+        val requests = mutableListOf<InboxTab>()
+        compose.setContent {
+            var tab by remember { mutableStateOf(InboxTab.NOTIFICATIONS) }
+            FawTheme {
+                InboxScreen(
+                    state = InboxUiState(LoadState.Ready(emptyList()), LoadState.Ready(emptyList())),
+                    session = SessionState.LoggedIn("artist"),
+                    selectedTab = tab,
+                    onSelectTab = { tab = it },
+                    onLoad = { target, _ -> requests.add(target) },
+                    onOpenMenu = {}, onOptions = {}, onLogin = {}, onVerify = {}, onOpenWeb = {},
+                )
+            }
+        }
+        compose.runOnIdle { assertTrue(requests == listOf(InboxTab.NOTIFICATIONS)) }
+        val notes = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.notes_tab)
+        compose.onNodeWithText(notes).performClick()
+        compose.runOnIdle { assertTrue(requests == listOf(InboxTab.NOTIFICATIONS, InboxTab.NOTES)) }
+    }
 
     @Test
     fun ratingsToggleIndependentlyAndLongSpeciesMenuScrolls() {

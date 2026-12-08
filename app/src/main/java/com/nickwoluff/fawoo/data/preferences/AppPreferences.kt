@@ -66,6 +66,8 @@ class AppPreferences @Inject constructor(
         val notificationSeenIds = stringSetPreferencesKey("notification_seen_ids")
         val acceptedTerms = stringPreferencesKey("accepted_terms_revision")
         val hideSiteNewsHint = booleanPreferencesKey("hide_site_news_hint")
+        val showWatchListAvatars = booleanPreferencesKey("show_watch_list_avatars")
+        val showInboxAvatars = booleanPreferencesKey("fetch_inbox_avatars")
         fun cacheSize(category: CacheCategory) = longPreferencesKey("cache_${category.key}_mib")
         fun cacheAge(category: CacheCategory) = longPreferencesKey("cache_${category.key}_days")
     }
@@ -73,6 +75,17 @@ class AppPreferences @Inject constructor(
     val termsAccepted = context.dataStore.data.map { it[Keys.acceptedTerms] == TERMS_REVISION }
 
     val hideSiteNewsHint = context.dataStore.data.map { it[Keys.hideSiteNewsHint] ?: false }
+
+    val showWatchListAvatars = context.dataStore.data.map { it[Keys.showWatchListAvatars] ?: false }
+    val showInboxAvatars = context.dataStore.data.map { it[Keys.showInboxAvatars] ?: false }
+
+    suspend fun setShowInboxAvatars(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.showInboxAvatars] = enabled }
+    }
+
+    suspend fun setShowWatchListAvatars(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.showWatchListAvatars] = enabled }
+    }
 
     suspend fun hideSiteNewsHint() {
         context.dataStore.edit { it[Keys.hideSiteNewsHint] = true }

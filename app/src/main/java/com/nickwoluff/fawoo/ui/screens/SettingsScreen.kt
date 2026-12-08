@@ -21,6 +21,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,8 +57,15 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.AccountCircle
+import com.nickwoluff.fawoo.ui.components.SplitActionDialog
+import com.nickwoluff.fawoo.ui.components.SplitDialogActions
+import com.nickwoluff.fawoo.ui.components.pageWindowInsets
 import androidx.compose.material.icons.filled.SwipeLeft
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -126,20 +139,50 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     theme: ThemePreferences,
     notificationsEnabled: Boolean,
+    showWatchListAvatars: Boolean,
+    onShowWatchListAvatars: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpenTheme: () -> Unit,
     onOpenAbout: () -> Unit,
     onLanguage: (AppLanguage) -> Unit,
     onNotifications: (Boolean) -> Unit,
     onOpenStorage: () -> Unit,
+    onOpenSiteStatus: () -> Unit = {},
+    showInboxAvatars: Boolean = false,
+    onShowInboxAvatars: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    var avatarConfirmation by rememberSaveable { mutableStateOf<Int?>(null) }
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) onNotifications(true)
     }
     SettingsPage(R.string.settings_title, onBack) {
+        SettingsSection(stringResource(R.string.settings_section_features)) {
+            SettingsActionRow(
+                leadingIcon = Icons.Filled.Public,
+                title = stringResource(R.string.site_status_title),
+                showChevron = true,
+                onClick = onOpenSiteStatus,
+            )
+            SettingsSwitchRow(
+                leadingIcon = Icons.Filled.AccountCircle,
+                title = stringResource(R.string.watch_list_avatars),
+                checked = showWatchListAvatars,
+                onCheckedChange = { enabled ->
+                    if (enabled) avatarConfirmation = R.string.watch_list_avatars else onShowWatchListAvatars(false)
+                },
+            )
+            SettingsSwitchRow(
+                leadingIcon = Icons.Filled.AccountCircle,
+                title = stringResource(R.string.show_inbox_avatars),
+                checked = showInboxAvatars,
+                onCheckedChange = { enabled ->
+                    if (enabled) avatarConfirmation = R.string.show_inbox_avatars else onShowInboxAvatars(false)
+                },
+            )
+        }
         SettingsSection(stringResource(R.string.theme_title)) {
             SettingsActionRow(
                 leadingIcon = Icons.Filled.Palette,
@@ -192,7 +235,7 @@ fun SettingsScreen(
                 onClick = onOpenStorage,
             )
         }
-        Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)) {
+        SettingsSection(stringResource(R.string.settings_section_more)) {
             SettingsActionRow(
                 leadingIcon = Icons.Filled.Info,
                 title = stringResource(R.string.about_title),
@@ -200,6 +243,29 @@ fun SettingsScreen(
                 onClick = onOpenAbout,
             )
         }
+    }
+    avatarConfirmation?.let { title ->
+        val inbox = title == R.string.show_inbox_avatars
+        val message = if (inbox) R.string.show_inbox_avatars_confirmation else R.string.watch_list_avatars_confirmation
+        SplitActionDialog(
+            onDismissRequest = { avatarConfirmation = null },
+            title = { Text(stringResource(title)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = {
+                Button(onClick = { avatarConfirmation = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        avatarConfirmation = null
+                        if (inbox) onShowInboxAvatars(true) else onShowWatchListAvatars(true)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(stringResource(R.string.avatar_enable_anyway)) }
+            },
+        )
     }
 }
 
@@ -453,7 +519,7 @@ fun VersionScreen(
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 fun UpdateDialog(update: UpdateResult.Available, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -508,24 +574,31 @@ fun UpdateDialog(update: UpdateResult.Available, onDismiss: () -> Unit) {
                     Text(update.releaseNotes.ifBlank { stringResource(R.string.version_no_notes) }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(
-                    onClick = { scope.launch { sheetState.hide(); onDismiss() } },
-                    modifier = Modifier.widthIn(min = 88.dp),
-                ) {
-                    Text(stringResource(R.string.version_ignore))
-                }
-                androidx.compose.material3.Button(
-                    onClick = {
-                        scope.launch {
-                            sheetState.hide()
-                            onDismiss()
-                            context.openInBrowser(update.releaseUrl)
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text(stringResource(R.string.version_open_release)) }
-            }
+            SplitDialogActions(
+                start = {
+                    FilledTonalButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = {
+                            scope.launch {
+                                sheetState.hide()
+                                onDismiss()
+                            }
+                        },
+                    ) { Text(stringResource(R.string.version_ignore)) }
+                },
+                end = {
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = {
+                            scope.launch {
+                                sheetState.hide()
+                                onDismiss()
+                                context.openInBrowser(update.releaseUrl)
+                            }
+                        },
+                    ) { Text(stringResource(R.string.version_open_release)) }
+                },
+            )
             }
         }
     }
@@ -551,12 +624,15 @@ internal fun SettingsPage(
     title: Int,
     onBack: () -> Unit,
     snackbar: SnackbarHostState? = null,
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     Scaffold(
+        contentWindowInsets = pageWindowInsets(),
         topBar = {
             FawTopAppBar(
                 title = { Text(stringResource(title)) },
+                actions = actions,
                 navigationIcon = {
                     FilledActionIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
@@ -564,7 +640,7 @@ internal fun SettingsPage(
                 },
             )
         },
-        snackbarHost = { if (snackbar != null) SnackbarHost(snackbar) },
+        snackbarHost = { if (snackbar != null) SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
     ) { padding ->
         Box(
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
@@ -575,6 +651,7 @@ internal fun SettingsPage(
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -652,7 +729,7 @@ private fun SettingsDropdownRow(
 private fun SettingsSwitchRow(
     leadingIcon: ImageVector? = null,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String? = null,

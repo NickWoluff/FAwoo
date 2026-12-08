@@ -2,8 +2,9 @@ package com.nickwoluff.fawoo.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,10 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.nickwoluff.fawoo.ui.components.FawTopAppBar
+import com.nickwoluff.fawoo.ui.components.SiteNewsCard
+import com.nickwoluff.fawoo.data.model.SiteNews
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.runtime.remember
 import com.nickwoluff.fawoo.ui.components.Nickname
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
@@ -42,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nickwoluff.fawoo.R
@@ -59,7 +65,11 @@ import com.nickwoluff.fawoo.ui.components.LoadingPane
 import com.nickwoluff.fawoo.ui.components.LoginPrompt
 import com.nickwoluff.fawoo.ui.components.OptionsAction
 import com.nickwoluff.fawoo.ui.components.SubmissionMasonry
-import com.nickwoluff.fawoo.ui.components.WatchUserAvatar
+import com.nickwoluff.fawoo.ui.components.UserAvatar
+import com.nickwoluff.fawoo.ui.components.pageListPadding
+import com.nickwoluff.fawoo.ui.components.pageWindowInsets
+import com.nickwoluff.fawoo.data.model.WatchUser
+import androidx.compose.runtime.produceState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -74,12 +84,18 @@ fun HomeScreen(
     onOpenWeb: (String) -> Unit,
     onSubmission: (SubmissionCard) -> Unit,
     showTitles: Boolean = false,
+    news: SiteNews? = null,
+    onOpenNews: (SiteNews) -> Unit = {},
+    onDismissNews: (SiteNews) -> Unit = {},
 ) {
     LaunchedEffect(Unit) { onLoad(false) }
     val refreshState = rememberPullToRefreshState()
+    val newsVisibility = remember { MutableTransitionState(news != null) }
+    val showNewsHeader = news != null || newsVisibility.currentState
     Scaffold(
+        contentWindowInsets = pageWindowInsets(),
         topBar = {
-        FawTopAppBar(
+            FawTopAppBar(
                 title = { Text(stringResource(R.string.nav_home)) },
                 actions = { OptionsAction(onOptions) },
                 navigationIcon = {
@@ -115,7 +131,8 @@ fun HomeScreen(
                 },
             ) {
                 val images = load.value.items.filter { it.thumbnailUrl.isNotBlank() }
-                if (images.isEmpty() && load.value.nextUrl == null) {
+                val empty = images.isEmpty() && load.value.nextUrl == null
+                if (empty && !showNewsHeader) {
                     EmptyPane(stringResource(R.string.empty_feed))
                 } else {
                     SubmissionMasonry(
@@ -124,6 +141,12 @@ fun HomeScreen(
                         onLoadMore = onLoadMore,
                         loadingMore = state.loadingMore,
                         showTitles = showTitles,
+                        header = if (showNewsHeader) {
+                            {
+                                SiteNewsCard(news, onOpenNews, onDismissNews, newsVisibility)
+                                if (empty) EmptyPane(stringResource(R.string.empty_feed))
+                            }
+                        } else null,
                     )
                 }
             }
@@ -151,12 +174,13 @@ fun WatchScreen(
     onLoadWatchList: (Boolean) -> Unit = {},
     onLoadMoreWatchList: () -> Unit = {},
     onProfile: (String) -> Unit = {},
-    loadAvatar: suspend (String) -> String = { "" },
+    loadAvatar: (suspend (WatchUser) -> String)? = null,
 ) {
     LaunchedEffect(session, selectedTab) {
         if (selectedTab == WatchTab.ACTIVITY) onLoad(false) else onLoadWatchList(false)
     }
     Scaffold(
+        contentWindowInsets = pageWindowInsets(),
         topBar = {
         FawTopAppBar(
                 title = { Text(stringResource(R.string.nav_watch)) },
@@ -218,7 +242,7 @@ private fun WatchListBody(
     onLogin: () -> Unit,
     onVerify: (String) -> Unit,
     onOpenWeb: (String) -> Unit,
-    loadAvatar: suspend (String) -> String,
+    loadAvatar: (suspend (WatchUser) -> String)?,
 ) {
     when (val load = state.loadState) {
         LoadState.Idle, LoadState.Loading -> LoadingPane(Modifier.fillMaxSize())
@@ -228,7 +252,7 @@ private fun WatchListBody(
         is LoadState.Ready -> if (load.value.items.isEmpty()) {
             EmptyPane(stringResource(R.string.empty_feed), Modifier.fillMaxSize())
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(12.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = pageListPadding(12.dp)) {
                 items(load.value.items, key = { it.username }) { user ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -236,7 +260,12 @@ private fun WatchListBody(
                         onClick = { onProfile(user.username) },
                     ) {
                         ListItem(
-                            leadingContent = { WatchUserAvatar(user, 44.dp, loadAvatar) },
+                            leadingContent = if (loadAvatar != null) {
+                                {
+                                    val avatar = produceState("", user) { value = loadAvatar(user) }
+                                    UserAvatar(avatar.value, 44.dp)
+                                }
+                            } else null,
                             supportingContent = { Text("@${user.username}") },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         ) { Nickname(user.displayName, user.hasFaPlus) }
@@ -250,7 +279,11 @@ private fun WatchListBody(
                             contentAlignment = androidx.compose.ui.Alignment.Center,
                         ) { androidx.compose.material3.LoadingIndicator() }
                         error != null -> ErrorPane(error, onLoadMore, onLogin, onVerify, onOpenWeb)
-                        else -> androidx.compose.material3.TextButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth()) {
+                        else -> androidx.compose.material3.TextButton(
+                            onClick = onLoadMore,
+                            modifier = Modifier.fillMaxWidth(),
+                            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
+                        ) {
                             Text(stringResource(R.string.more))
                         }
                     }
@@ -284,6 +317,7 @@ fun BrowseScreen(
     }
 
     Scaffold(
+        contentWindowInsets = pageWindowInsets(),
         topBar = {
         FawTopAppBar(
                 title = { Text(stringResource(R.string.nav_browse)) },
@@ -299,7 +333,9 @@ fun BrowseScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TextField(
@@ -327,7 +363,10 @@ fun BrowseScreen(
             )
 
             when (val load = state.loadState) {
-                LoadState.Idle -> EmptyPane(stringResource(R.string.search_empty))
+                LoadState.Idle -> EmptyPane(
+                    stringResource(R.string.search_empty),
+                    alignment = BiasAlignment(horizontalBias = 0f, verticalBias = -0.2f),
+                )
                 LoadState.Loading -> LoadingPane()
                 is LoadState.Failed -> ErrorPane(
                     error = load.error,
@@ -368,7 +407,7 @@ fun FavoritesScreen(
     showTitles: Boolean = true,
 ) {
     LaunchedEffect(session) { if (session is SessionState.LoggedIn) onLoad(false) }
-    Scaffold(topBar = {
+    Scaffold(contentWindowInsets = pageWindowInsets(), topBar = {
         FawTopAppBar(
             title = { Text(stringResource(R.string.favorites_tab)) },
             actions = { OptionsAction(onOptions) },
