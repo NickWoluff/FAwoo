@@ -5,7 +5,6 @@ import android.os.SystemClock
 import com.nickwoluff.fawoo.data.local.CachedPageEntity
 import com.nickwoluff.fawoo.data.local.CacheStorage
 import com.nickwoluff.fawoo.data.model.AppError
-import com.nickwoluff.fawoo.data.model.ContentRating
 import com.nickwoluff.fawoo.data.model.DirectoryPage
 import com.nickwoluff.fawoo.data.model.JournalDetail
 import com.nickwoluff.fawoo.data.model.NoteItem
@@ -306,24 +305,7 @@ class FaRepository @Inject constructor(
 
     suspend fun journals(username: String): RepoResult<Paged<SubmissionCard>> =
         fetchParsed("/journals/$username/", "journals:$username") { html, url ->
-            val links = org.jsoup.Jsoup.parse(html, url)
-                .select("a[href^=/journal/]")
-                .distinctBy { it.attr("href") }
-                .mapNotNull { link ->
-                    val journalUrl = http.absoluteUrl(link.attr("href"), url)
-                    val id = Regex("""/journal/(\d+)""").find(journalUrl)?.groupValues?.getOrNull(1)
-                        ?: return@mapNotNull null
-                    SubmissionCard(
-                        id = id,
-                        title = link.text().trim().ifBlank { "Journal" },
-                        author = username,
-                        rating = ContentRating.GENERAL,
-                        kind = com.nickwoluff.fawoo.data.model.SubmissionKind.TEXT,
-                        thumbnailUrl = "",
-                        pageUrl = journalUrl,
-                    )
-                }
-            Paged(links)
+            parser.parseJournals(html, username, url)
         }
 
     suspend fun journal(id: String): RepoResult<JournalDetail> =

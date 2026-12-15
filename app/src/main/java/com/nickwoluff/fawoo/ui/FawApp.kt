@@ -3,6 +3,7 @@ package com.nickwoluff.fawoo.ui
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,7 +33,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -62,9 +62,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Scrim
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -106,6 +104,7 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.data.network.UpdateResult
+import com.nickwoluff.fawoo.notifications.FawNotifications
 import com.nickwoluff.fawoo.ui.screens.UpdateDialog
 import com.nickwoluff.fawoo.SettingsActivity
 import com.nickwoluff.fawoo.auth.FaWebActivity
@@ -117,10 +116,12 @@ import com.nickwoluff.fawoo.data.model.SessionState
 import com.nickwoluff.fawoo.data.model.WatchTab
 import com.nickwoluff.fawoo.ui.components.AccountNames
 import com.nickwoluff.fawoo.ui.components.DownloadProgressCard
+import com.nickwoluff.fawoo.ui.components.FawSnackbarHost
 import com.nickwoluff.fawoo.ui.components.SiteNewsHintDialog
 import com.nickwoluff.fawoo.ui.components.FeedOptionsContent
 import com.nickwoluff.fawoo.ui.components.OptionsDrawer
 import com.nickwoluff.fawoo.ui.components.UserAvatar
+import com.nickwoluff.fawoo.ui.navigation.BackNavigationGate
 import com.nickwoluff.fawoo.ui.navigation.Route
 import com.nickwoluff.fawoo.ui.navigation.openInBrowser
 import com.nickwoluff.fawoo.ui.navigation.rootBackFeedback
@@ -192,6 +193,7 @@ fun FawApp(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            FawNotifications.cancelChallenge(context)
             viewModel.loginCompleted(result.data?.getStringExtra(FaWebActivity.EXTRA_RESULT_USERNAME))
             navController.currentBackStackEntry?.takeIf {
                 it.destination.hasRoute<Route.Submission>() || it.destination.hasRoute<Route.Note>()
@@ -203,6 +205,7 @@ fun FawApp(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            FawNotifications.cancelChallenge(context)
             navController.currentBackStackEntry?.savedStateHandle?.set(RETRY_AFTER_VERIFICATION, true)
             if (showOptions) {
                 showOptions = false
@@ -259,6 +262,16 @@ fun FawApp(
     }
 
     val currentEntry by navController.currentBackStackEntryAsState()
+    val backNavigationGate = remember(navController) { BackNavigationGate() }
+    val backOnce: () -> Unit = remember(navController, backNavigationGate) {
+        {
+            backNavigationGate.navigateBack(
+                nowMillis = SystemClock.elapsedRealtime(),
+                canGoBack = navController.previousBackStackEntry != null,
+                navigateBack = { navController.popBackStack() },
+            )
+        }
+    }
     val isHome = currentEntry?.destination?.hasRoute<Route.Home>() != false
     val catalogState by viewModel.filterCatalog.collectAsStateWithLifecycle()
     val filterCatalog = catalogState.menus
@@ -441,7 +454,7 @@ fun FawApp(
                     PredictiveBackPage(entry, currentEntry, theme.predictiveBackEnabled) {
                         NoteScreen(
                             state = note,
-                            onBack = { navController.popBackStack() },
+                            onBack = backOnce,
                             onRetry = { pageModel.openNote(route.path, true) },
                             onLogin = login,
                             onVerify = verify,
@@ -517,7 +530,7 @@ fun FawApp(
                             id = route.id,
                             state = detail,
                             onLoad = { id, force -> pageModel.openSubmission(id, force) },
-                            onBack = { navController.popBackStack() },
+                            onBack = backOnce,
                             onFavorite = pageModel::toggleFavorite,
                             onFavoriteWeb = accountWeb,
                             onDownload = viewModel::download,
@@ -557,7 +570,7 @@ fun FawApp(
                             session = session,
                             username = route.username,
                             ownProfile = false,
-                            onBack = { navController.popBackStack() },
+                            onBack = backOnce,
                             selectedTab = selectedTab,
                             onLoad = loadProfile,
                             onTabSelected = pageModel::selectProfileTab,
@@ -588,7 +601,7 @@ fun FawApp(
                             id = route.id,
                             state = journal,
                             onLoad = { id, force -> pageModel.openJournal(id, force) },
-                            onBack = { navController.popBackStack() },
+                            onBack = backOnce,
                             onLogin = login,
                             onVerify = verify,
                             onOpenWeb = openWeb,
@@ -609,7 +622,7 @@ fun FawApp(
                 }
             }
             BackHandler(enabled = !theme.predictiveBackEnabled && navController.previousBackStackEntry != null) {
-                navController.popBackStack()
+                backOnce()
             }
         }
 
@@ -795,22 +808,8 @@ private fun AppShell(
                         downloadStatus,
                         Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                     )
-                    SnackbarHost(snackbar)
-                    SnackbarHost(exitSnackbar) { data ->
-                        Surface(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).widthIn(max = 440.dp),
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            shadowElevation = 4.dp,
-                        ) {
-                            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(data.visuals.message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
+                    FawSnackbarHost(snackbar)
+                    FawSnackbarHost(exitSnackbar)
                 }
             },
         ) { padding ->

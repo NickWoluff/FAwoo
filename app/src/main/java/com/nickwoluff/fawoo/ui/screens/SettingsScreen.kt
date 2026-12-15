@@ -73,7 +73,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ModalBottomSheet
@@ -82,6 +81,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import com.nickwoluff.fawoo.ui.components.FawSnackbarHost
 import com.nickwoluff.fawoo.ui.components.FawTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -305,24 +305,29 @@ fun ThemeSettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.theme_colors_section)) {
-            SettingsSwitchRow(
-                leadingIcon = Icons.Filled.Style,
-                title = stringResource(R.string.dynamic_color),
-                subtitle = stringResource(R.string.dynamic_color_summary),
-                checked = theme.dynamicColor,
-                onCheckedChange = onDynamicColor,
-                testTag = "dynamic_color_switch",
-            )
-            accentVisibility.SettingsExpansion {
-                SettingsDropdownRow(
-                    leadingIcon = Icons.Filled.Palette,
-                    title = stringResource(R.string.accent_color),
-                    summary = accentLabel(theme.accent),
-                    items = AccentColor.entries.map { accentLabel(it) },
-                    selectedIndex = theme.accent.ordinal,
-                    enabled = !theme.dynamicColor,
-                    onSelected = { onAccent(AccentColor.entries[it]) },
+            Column {
+                SettingsSwitchRow(
+                    leadingIcon = Icons.Filled.Style,
+                    title = stringResource(R.string.dynamic_color),
+                    subtitle = stringResource(R.string.dynamic_color_summary),
+                    checked = theme.dynamicColor,
+                    onCheckedChange = onDynamicColor,
+                    testTag = "dynamic_color_switch",
                 )
+                accentVisibility.SettingsExpansion {
+                    // 行间距随强调色一起收起，避免动画结束时下方的设置项跳动。
+                    Box(Modifier.padding(top = SettingsRowSpacing)) {
+                        SettingsDropdownRow(
+                            leadingIcon = Icons.Filled.Palette,
+                            title = stringResource(R.string.accent_color),
+                            summary = accentLabel(theme.accent),
+                            items = AccentColor.entries.map { accentLabel(it) },
+                            selectedIndex = theme.accent.ordinal,
+                            enabled = !theme.dynamicColor,
+                            onSelected = { onAccent(AccentColor.entries[it]) },
+                        )
+                    }
+                }
             }
             SettingsDropdownRow(
                 leadingIcon = Icons.Filled.Tune,
@@ -640,7 +645,7 @@ internal fun SettingsPage(
                 },
             )
         },
-        snackbarHost = { if (snackbar != null) SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
+        snackbarHost = { if (snackbar != null) FawSnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
     ) { padding ->
         Box(
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
@@ -661,6 +666,8 @@ internal fun SettingsPage(
     }
 }
 
+private val SettingsRowSpacing = 2.dp
+
 @Composable
 internal fun SettingsSection(
     title: String,
@@ -675,7 +682,7 @@ internal fun SettingsSection(
         )
         Column(
             modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(SettingsRowSpacing),
             content = { content() },
         )
     }

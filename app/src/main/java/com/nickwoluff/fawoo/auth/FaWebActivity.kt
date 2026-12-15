@@ -60,6 +60,7 @@ import com.nickwoluff.fawoo.data.network.SiteAccessIssue
 import com.nickwoluff.fawoo.SettingsActivity
 import com.nickwoluff.fawoo.data.preferences.AppPreferences
 import com.nickwoluff.fawoo.data.preferences.ThemePreferences
+import com.nickwoluff.fawoo.notifications.FawNotifications
 import com.nickwoluff.fawoo.ui.theme.FawTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -98,6 +99,7 @@ class FaWebActivity : ComponentActivity() {
                     onComplete = { username, avatarUrl, userAgent ->
                         cookieStore.setWebUserAgent(userAgent)
                         cookieStore.syncFromWebView(CookieManager.getInstance())
+                        FawNotifications.cancelChallenge(this)
                         if (username != null) {
                             cookieStore.setCurrentUsername(username)
                             if (!avatarUrl.isNullOrBlank()) cookieStore.setCurrentAvatarUrl(avatarUrl)

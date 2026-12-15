@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.SystemClock
 import com.nickwoluff.fawoo.BuildConfig
+import com.nickwoluff.fawoo.notifications.FawNotifications
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
@@ -126,7 +127,13 @@ class FaHttpClient @Inject constructor(
                 body = body,
                 contentType = response.header("Content-Type"),
                 cfMitigated = response.header("cf-mitigated"),
-            )
+            ).also { result ->
+                val faHost = request.url.host == "furaffinity.net" || request.url.host == "www.furaffinity.net"
+                if (faHost && response.code in 200..399 && !result.isCloudflareChallenge) {
+                    // 任意页面恢复正常即代表访问挑战已解除，清理后台留下的验证提醒。
+                    FawNotifications.cancelChallenge(context)
+                }
+            }
         }
     }
 

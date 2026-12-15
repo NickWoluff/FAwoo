@@ -97,6 +97,50 @@ class FaParserTest {
     }
 
     @Test
+    fun journalListIgnoresCommentCountLinksAndKeepsArticleTitles() {
+        val page = parser.parseJournals(
+            """
+            <section id="jid:1001">
+              <div class="section-header">
+                <h2>Opening announcement</h2>
+              </div>
+              <div class="section-body journal-body-theme">
+                <div class="journal-body user-submitted-links">First journal body</div>
+              </div>
+              <div class="section-footer">
+                <a href="/journal/1001/"><span>0</span> Comments</a> |
+                <a href="/journal/1001/">View Journal</a>
+              </div>
+            </section>
+            <section id="jid:1002">
+              <div class="section-header">
+                <h2>Commission queue update</h2>
+              </div>
+              <div class="section-body journal-body-theme">
+                <div class="journal-body user-submitted-links">Second journal body</div>
+              </div>
+              <div class="section-footer">
+                <a href="/journal/1002/"><span>12</span> comments</a> |
+                <a href="/journal/1002/">View Journal</a>
+              </div>
+            </section>
+            """.trimIndent(),
+            "example",
+            "${base}journals/example/",
+        )
+
+        assertThat(page.items.map { it.id }).containsExactly("1001", "1002").inOrder()
+        assertThat(page.items.map { it.title }).containsExactly(
+            "Opening announcement",
+            "Commission queue update",
+        ).inOrder()
+        assertThat(page.items.map { it.pageUrl }).containsExactly(
+            "${base}journal/1001/",
+            "${base}journal/1002/",
+        ).inOrder()
+    }
+
+    @Test
     fun membersOnlySubmissionNoticeIsDistinctFromSubmissionContent() {
         val notice = "The owner of this page has elected to make it available to registered users only."
         assertThat(parser.isMembersOnlySubmission(Jsoup.parse(
@@ -200,6 +244,46 @@ class FaParserTest {
         assertThat(detail.commentFields.map { it.name }).containsExactly("f", "action")
         assertThat(detail.comments).hasSize(1)
         assertThat(detail.comments.first().author).isEqualTo("Commenter")
+    }
+
+    @Test
+    fun `parses current comment container markup`() {
+        val detail = parser.parseSubmission(
+            """
+            <html><body>
+              <h1 class="submission-title">Comment markup</h1>
+              <div id="comments-submission">
+                <div class="comment_container" data-timestamp="1797077893">
+                  <a id="cid:194835834" class="comment_anchor"></a>
+                  <comment-container>
+                    <div class="avatar">
+                      <a href="/user/rumok/"><img class="comment_useravatar" src="//a.furaffinity.net/rumok.gif"></a>
+                    </div>
+                    <div class="comment-content">
+                      <comment-username>
+                        <div class="c-usernameBlock">
+                          <a class="c-usernameBlock__displayName" href="/user/rumok/">Rumo_K</a>
+                          <a class="c-usernameBlock__userName" href="/user/rumok/">rumok</a>
+                        </div>
+                      </comment-username>
+                      <comment-date><span class="popup_date">several minutes ago</span></comment-date>
+                      <comment-user-text class="comment_text">
+                        <div class="user-submitted-links">Answer</div>
+                      </comment-user-text>
+                    </div>
+                  </comment-container>
+                </div>
+              </div>
+            </body></html>
+            """.trimIndent(),
+            id = "67320991",
+            baseUrl = "https://www.furaffinity.net/view/67320991/",
+        )
+
+        assertThat(detail.comments).hasSize(1)
+        assertThat(detail.comments.first().id).isEqualTo("194835834")
+        assertThat(detail.comments.first().author).isEqualTo("Rumo_K")
+        assertThat(detail.comments.first().bodyHtml).contains("Answer")
     }
 
     @Test

@@ -479,6 +479,101 @@ class FaParser @Inject constructor() {
             SubmissionMetadata(it.groupValues[1].replace(" Cmts ", " ", ignoreCase = true), it.groupValues[2].trim())
         }.toList()
 
+    fun parseJournals(html: String, username: String, baseUrl: String): Paged<SubmissionCard> {
+        val document = Jsoup.parse(html, baseUrl)
+        val journalSections = document.select("section").mapNotNull { section ->
+            if (!section.id().startsWith("jid:") && section.selectFirst(".journal-body") == null) {
+                return@mapNotNull null
+            }
+            val sectionId = section.id().removePrefix("jid:").takeIf { it.matches(JOURNAL_ID) }
+            val journalLink = section.select("a[href]").firstNotNullOfOrNull { link ->
+                val path = faPath(link.attr("href"), baseUrl) ?: return@firstNotNullOfOrNull null
+                JOURNAL_PATH.matchEntire(path)?.groupValues?.get(1)
+            }
+            val id = sectionId ?: journalLink ?: return@mapNotNull null
+            val title = section.selectFirst(".section-header h2, h2, .journal-title")
+                ?.text()?.trim()?.takeIf(String::isNotBlank)
+                .orEmpty().ifBlank { "Journal" }
+            SubmissionCard(
+                id = id,
+                title = title,
+                author = username,
+                rating = ContentRating.GENERAL,
+                kind = SubmissionKind.TEXT,
+                thumbnailUrl = "",
+                pageUrl = absolute("/journal/$id/", baseUrl),
+            )
+        }.distinctBy { it.id }
+        if (journalSections.isNotEmpty()) {
+            return Paged(journalSections)
+        }
+
+        val linksByJournal = linkedMapOf<String, MutableList<Element>>()
+        document.select("a[href]").forEach { link ->
+            val path = faPath(link.attr("href"), baseUrl) ?: return@forEach
+            val id = JOURNAL_PATH.matchEntire(path)?.groupValues?.get(1) ?: return@forEach
+            linksByJournal.getOrPut(id) { mutableListOf() }.add(link)
+        }
+        val journals = linksByJournal.map { (id, links) ->
+            val titleLink = links
+                .filterNot { isJournalActionLink(it, baseUrl) }
+                .maxByOrNull { journalTitleLinkScore(it, baseUrl) }
+            SubmissionCard(
+                id = id,
+                title = titleLink?.let(::journalLinkText).orEmpty().ifBlank { "Journal" },
+                author = username,
+                rating = ContentRating.GENERAL,
+                kind = SubmissionKind.TEXT,
+                thumbnailUrl = "",
+                pageUrl = absolute("/journal/$id/", baseUrl),
+            )
+        }
+        return Paged(journals)
+    }
+
+    private fun isJournalActionLink(link: Element, baseUrl: String): Boolean {
+        val fragment = runCatching { URI(absolute(link.attr("href"), baseUrl)).fragment }
+            .getOrNull().orEmpty()
+        return fragment.contains("comment", ignoreCase = true) ||
+            JOURNAL_ACTION_TEXT.matches(journalLinkText(link))
+    }
+
+    private fun journalTitleLinkScore(link: Element, baseUrl: String): Int {
+        val uri = runCatching { URI(absolute(link.attr("href"), baseUrl)) }.getOrNull()
+        val text = journalLinkText(link)
+        var score = 0
+        if (uri?.fragment.isNullOrBlank()) score += 20 else score -= 100
+        if (uri?.query.isNullOrBlank()) score += 2 else score -= 4
+        if (text.isNotBlank()) score += 4
+        if (link.attr("title").isNotBlank() || link.selectFirst("img[alt]")?.attr("alt")?.isNotBlank() == true) {
+            score += 3
+        }
+        if (link.parents().any { parent ->
+                parent.tagName() in JOURNAL_TITLE_TAGS ||
+                    parent.hasClass("journal-title") ||
+                    parent.hasClass("journal-list-title") ||
+                    parent.hasClass("title")
+            }
+        ) {
+            score += 12
+        }
+        if (link.parents().any { parent ->
+                parent.hasClass("journal-footer") ||
+                    parent.hasClass("journal-list-footer") ||
+                    parent.hasClass("metadata") ||
+                    parent.hasClass("section-footer")
+            }
+        ) {
+            score -= 12
+        }
+        return score
+    }
+
+    private fun journalLinkText(link: Element): String =
+        link.text().trim()
+            .ifBlank { link.attr("title").trim() }
+            .ifBlank { link.selectFirst("img[alt]")?.attr("alt").orEmpty().trim() }
+
     fun parseJournal(html: String, id: String, baseUrl: String): JournalDetail {
         val document = Jsoup.parse(html, baseUrl)
         val body = document.selectFirst(".journal-content, .journal-body")
@@ -752,24 +847,32 @@ class FaParser @Inject constructor() {
 
     private fun parseComments(document: Document, baseUrl: String): List<CommentItem> {
         val comments = document.select(
-            "#comments-submission .comment, .comments-list .comment, " +
+            "#comments-submission .comment_container, #comments-submission .comment, " +
+                ".comments-list .comment_container, .comments-list .comment, " +
                 ".comment-list .comment, article.comment",
         )
         return comments.mapIndexedNotNull { index, comment ->
-            val authorLink = comment.selectFirst("a[href^=/user/]") ?: return@mapIndexedNotNull null
+            val authorLink = comment.selectFirst("a.c-usernameBlock__displayName[href]")
+                ?: comment.selectFirst("a.c-usernameBlock__userName[href]")
+                ?: comment.select("a[href^=/user/]").firstOrNull { it.text().isNotBlank() }
+                ?: return@mapIndexedNotNull null
             val body = comment.selectFirst(
-                ".comment-user-text, .comment-text, .message, .user-submitted-links",
+                "comment-user-text, .comment_text, .comment-user-text, .comment-text, .message, .user-submitted-links",
             ) ?: return@mapIndexedNotNull null
             CommentItem(
                 id = comment.attr("data-comment-id").ifBlank {
-                    comment.id().removePrefix("cid:").ifBlank { "comment-$index" }
+                    comment.selectFirst(".comment_anchor[id]")?.id()?.removePrefix("cid:")
+                        ?.takeIf(String::isNotBlank)
+                        ?: comment.id().removePrefix("cid:").ifBlank { "comment-$index" }
                 },
                 author = authorLink.nickname(),
                 authorHasFaPlus = authorLink.hasFaPlus(comment),
-                avatarUrl = absolute(comment.selectFirst("img.avatar")?.attr("src"), baseUrl),
-                postedAt = comment.selectFirst(".comment-date, .popup_date")?.text().orEmpty(),
+                avatarUrl = absolute(comment.selectFirst("img.comment_useravatar, img.avatar")?.attr("src"), baseUrl),
+                postedAt = comment.selectFirst(".comment-date, .popup_date, time")?.text().orEmpty(),
                 bodyHtml = sanitize(body.html()),
-                depth = comment.parents().count { it.hasClass("comment") },
+                depth = comment.parents().count {
+                    it.hasClass("comment") || it.hasClass("comment_container")
+                },
             )
         }
     }
@@ -941,6 +1044,13 @@ class FaParser @Inject constructor() {
                 "#gallery-scraps a[href]:has(img), #gallery-favorites a[href]:has(img), " +
                 ".featured-submission a[href]:has(img), #gallery-latest-submissions a[href]:has(img)"
         val SUBMISSION_PATH = Regex("/(?:view|full)/([0-9]+)/?")
+        val JOURNAL_ID = Regex("[0-9]+")
+        val JOURNAL_PATH = Regex("/journal/([0-9]+)/?")
+        val JOURNAL_ACTION_TEXT = Regex(
+            "^(?:view journal|(?:(?:[0-9][0-9,.]*|no)\\s+)?comments?)$",
+            RegexOption.IGNORE_CASE,
+        )
+        val JOURNAL_TITLE_TAGS = setOf("h1", "h2", "h3", "h4")
         val USER_NAME = Regex("[A-Za-z0-9_~.-]+")
         val USER_PATH = Regex("/user/([^/]+)/?")
         val USER_GALLERY_PATH = Regex("/(?:gallery|scraps|favorites)/[^/]+(?:/folder/[^/]+)?/?")

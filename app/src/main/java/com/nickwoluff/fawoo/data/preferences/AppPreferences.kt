@@ -64,6 +64,7 @@ class AppPreferences @Inject constructor(
         val predictiveBack = booleanPreferencesKey("predictive_back")
         val notificationWatermark = longPreferencesKey("notification_watermark")
         val notificationSeenIds = stringSetPreferencesKey("notification_seen_ids")
+        val notificationNoteSeenIds = stringSetPreferencesKey("notification_note_seen_ids")
         val acceptedTerms = stringPreferencesKey("accepted_terms_revision")
         val hideSiteNewsHint = booleanPreferencesKey("hide_site_news_hint")
         val showWatchListAvatars = booleanPreferencesKey("show_watch_list_avatars")
@@ -187,6 +188,10 @@ class AppPreferences @Inject constructor(
         it[Keys.notificationSeenIds].orEmpty()
     }
 
+    val notificationNoteSeenIds: Flow<Set<String>> = context.dataStore.data.map {
+        it[Keys.notificationNoteSeenIds].orEmpty()
+    }
+
     suspend fun setThemeMode(value: ThemeMode) {
         context.dataStore.edit { it[Keys.themeMode] = value.name }
     }
@@ -221,6 +226,10 @@ class AppPreferences @Inject constructor(
 
     suspend fun setNotificationSeenIds(value: Set<String>) {
         context.dataStore.edit { it[Keys.notificationSeenIds] = value }
+    }
+
+    suspend fun setNotificationNoteSeenIds(value: Set<String>) {
+        context.dataStore.edit { it[Keys.notificationNoteSeenIds] = value }
     }
 
     private inline fun <reified T : Enum<T>> String?.toEnumOrDefault(default: T): T =
