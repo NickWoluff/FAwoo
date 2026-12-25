@@ -490,6 +490,7 @@ fun ProfileScreen(
                                 onSubmissionClick = onSubmission,
                                 onLoadMore = onLoadMore,
                                 loadingMore = feed.loadingMore,
+                                pageError = feed.pageError,
                                 showTitles = showTitles,
                             )
                         }

@@ -155,7 +155,6 @@
     <string name="web_browser_title">Fur Affinity</string>
     <string name="back">Back</string>
     <string name="close">Close</string>
-    <string name="more">More</string>
     <string name="content_not_supported">This media type opens on the Fur Affinity website.</string>
     <string name="retry_later">Something went wrong. Try again later.</string>
     <string name="network_error_title">Could not reach Fur Affinity</string>

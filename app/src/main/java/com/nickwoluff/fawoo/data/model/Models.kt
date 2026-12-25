@@ -255,6 +255,7 @@ data class FeedUiState(
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val serverFilters: Set<FilterField> = emptySet(),
+    val pageError: AppError? = null,
 )
 
 data class DetailUiState(

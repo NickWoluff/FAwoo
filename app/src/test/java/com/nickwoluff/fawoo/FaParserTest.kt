@@ -568,6 +568,26 @@ class FaParserTest {
     }
 
     @Test
+    fun paginationFormUsesNextButtonNameAndValue() {
+        val page = parser.parseFeed(
+            """
+              <section class="gallery">
+                <figure id="sid-1"><a href="/view/1/"><img src="//t.furaffinity.net/1.jpg"></a></figure>
+              </section>
+              <form class="c-paginationForm" method="GET" action="/search/">
+                <input type="hidden" name="q" value="tes">
+                <select name="page"><option value="1" selected>1</option><option value="2">2</option></select>
+                <button type="submit" name="page" value="2">Next</button>
+              </form>
+            """.trimIndent(),
+            "${base}search/?q=tes&order-by=date&order-direction=desc",
+        )
+        assertThat(page.nextUrl).contains("q=tes")
+        assertThat(page.nextUrl).contains("page=2")
+        assertThat(page.nextUrl).doesNotContain("page=1")
+    }
+
+    @Test
     fun parsesLazyAccountAvatarAndIndexedGalleryTags() {
         val account = parser.parseAccount(
             """<a id="my-username" href="/user/creator/"><img data-src="//a.furaffinity.net/creator.gif"></a>""",

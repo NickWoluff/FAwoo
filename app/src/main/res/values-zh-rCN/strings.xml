@@ -152,7 +152,6 @@
     <string name="web_browser_title">Fur Affinity</string>
     <string name="back">返回</string>
     <string name="close">关闭</string>
-    <string name="more">更多</string>
     <string name="content_not_supported">此媒体类型将在 Fur Affinity 官网打开。</string>
     <string name="retry_later">出现错误，请稍后重试。</string>
     <string name="network_error_title">无法连接 Fur Affinity</string>

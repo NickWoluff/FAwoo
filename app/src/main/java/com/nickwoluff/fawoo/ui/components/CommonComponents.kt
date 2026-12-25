@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
@@ -56,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -175,32 +178,49 @@ fun SubmissionGrid(
     modifier: Modifier = Modifier,
     onLoadMore: (() -> Unit)? = null,
     loadingMore: Boolean = false,
+    pageError: AppError? = null,
     header: (LazyGridScope.() -> Unit)? = null,
     showTitles: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
 ) {
     val gridState = rememberLazyGridState()
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 156.dp),
-        modifier = modifier.fillMaxSize(),
-        state = gridState,
-        contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        header?.invoke(this)
-        items(page.items.distinctBy { it.id }, key = { it.id }) { submission ->
-            SubmissionGridCard(
-                submission = submission,
-                onClick = { onSubmissionClick(submission) },
-                modifier = Modifier.animateItem(),
-                showTitles = showTitles,
-            )
-        }
-        if (page.nextUrl != null && onLoadMore != null) {
-            fullSpan {
-                PaginationControl(loadingMore, onLoadMore)
+    val distinctItems = page.items.distinctBy { it.id }
+    val hasMore = page.nextUrl != null && onLoadMore != null
+    val loadMore = onLoadMore ?: {}
+    val overscrollState = rememberLoadMoreOverscrollState()
+    val overscrollConnection = rememberLoadMoreOverscrollConnection(
+        state = overscrollState,
+        scrollState = gridState,
+        loadMoreEnabled = hasMore && !loadingMore,
+        loadKey = page.nextUrl,
+        onLoadMore = loadMore,
+    )
+    LoadMoreOverscrollEffect(overscrollState, loadingMore, pageError, page.nextUrl)
+    Box(modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 156.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationY = -overscrollState.offsetPx }
+                .nestedScroll(overscrollConnection),
+            state = gridState,
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            overscrollEffect = null,
+        ) {
+            header?.invoke(this)
+            items(distinctItems, key = { it.id }) { submission ->
+                SubmissionGridCard(
+                    submission = submission,
+                    onClick = { onSubmissionClick(submission) },
+                    modifier = Modifier.animateItem(),
+                    showTitles = showTitles,
+                )
             }
+        }
+        if (hasMore) {
+            LoadMoreOverscrollIndicator(overscrollState, loadingMore)
         }
     }
 }
@@ -216,82 +236,90 @@ fun SubmissionMasonry(
     modifier: Modifier = Modifier,
     onLoadMore: (() -> Unit)? = null,
     loadingMore: Boolean = false,
+    pageError: AppError? = null,
     showTitles: Boolean = false,
     header: (@Composable () -> Unit)? = null,
 ) {
-    LazyVerticalStaggeredGrid(
-        columns = StaggeredGridCells.Fixed(2),
-        modifier = modifier.fillMaxSize(),
-        contentPadding = pageListPadding(StaggeredFeedPadding),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalItemSpacing = 8.dp,
-    ) {
-        if (header != null) item(span = StaggeredGridItemSpan.FullLine) { header() }
-        items(page.items.distinctBy { it.id }, key = { it.id }) { submission ->
-            var aspect by remember(submission.thumbnailUrl, submission.thumbnailAspectRatio) {
-                mutableStateOf(submission.thumbnailAspectRatio ?: 1f)
-            }
-            Card(
-                onClick = { onSubmissionClick(submission) },
-                modifier = Modifier.animateItem(),
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            ) {
-                Box {
-                    if (submission.thumbnailUrl.isBlank()) {
-                        Box(
-                            Modifier.fillMaxWidth().aspectRatio(aspect),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Filled.Collections,
-                                contentDescription = submission.title.takeIf { !showTitles },
-                            )
-                        }
-                    } else AsyncImage(
-                        model = submission.thumbnailUrl,
-                        contentDescription = if (showTitles) submission.author.ifBlank { null }
-                        else listOf(submission.title, submission.author).filter(String::isNotBlank).joinToString(", "),
-                        modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
-                        contentScale = ContentScale.Fit,
-                        onSuccess = { state ->
-                            val drawable = state.result.drawable
-                            if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
-                                aspect = (drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight)
-                                    .coerceIn(0.1f, 10f)
+    val gridState = rememberLazyStaggeredGridState()
+    val distinctItems = page.items.distinctBy { it.id }
+    val hasMore = page.nextUrl != null && onLoadMore != null
+    val loadMore = onLoadMore ?: {}
+    val overscrollState = rememberLoadMoreOverscrollState()
+    val overscrollConnection = rememberLoadMoreOverscrollConnection(
+        state = overscrollState,
+        scrollState = gridState,
+        loadMoreEnabled = hasMore && !loadingMore,
+        loadKey = page.nextUrl,
+        onLoadMore = loadMore,
+    )
+    LoadMoreOverscrollEffect(overscrollState, loadingMore, pageError, page.nextUrl)
+    Box(modifier.fillMaxSize()) {
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(2),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationY = -overscrollState.offsetPx }
+                .nestedScroll(overscrollConnection),
+            state = gridState,
+            contentPadding = pageListPadding(StaggeredFeedPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalItemSpacing = 8.dp,
+            overscrollEffect = null,
+        ) {
+            if (header != null) item(span = StaggeredGridItemSpan.FullLine) { header() }
+            items(distinctItems, key = { it.id }) { submission ->
+                var aspect by remember(submission.thumbnailUrl, submission.thumbnailAspectRatio) {
+                    mutableStateOf(submission.thumbnailAspectRatio ?: 1f)
+                }
+                Card(
+                    onClick = { onSubmissionClick(submission) },
+                    modifier = Modifier.animateItem(),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Box {
+                        if (submission.thumbnailUrl.isBlank()) {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(aspect),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Collections,
+                                    contentDescription = submission.title.takeIf { !showTitles },
+                                )
                             }
-                        },
-                    )
-                    if (LocalShowRatingBadges.current) {
-                        RatingBadge(submission.rating, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                        } else AsyncImage(
+                            model = submission.thumbnailUrl,
+                            contentDescription = if (showTitles) submission.author.ifBlank { null }
+                            else listOf(submission.title, submission.author).filter(String::isNotBlank).joinToString(", "),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
+                            contentScale = ContentScale.Fit,
+                            onSuccess = { state ->
+                                val drawable = state.result.drawable
+                                if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                                    aspect = (drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight)
+                                        .coerceIn(0.1f, 10f)
+                                }
+                            },
+                        )
+                        if (LocalShowRatingBadges.current) {
+                            RatingBadge(submission.rating, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                        }
+                    }
+                    if (showTitles && submission.title.isNotBlank()) {
+                        Text(
+                            submission.title,
+                            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                if (showTitles && submission.title.isNotBlank()) {
-                    Text(
-                        submission.title,
-                        Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
-        if (page.nextUrl != null && onLoadMore != null) {
-            item(span = StaggeredGridItemSpan.FullLine) {
-                PaginationControl(loadingMore, onLoadMore)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun PaginationControl(loading: Boolean, onLoadMore: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        if (loading) LoadingIndicator()
-        else OutlinedButton(onClick = onLoadMore, shapes = ButtonDefaults.shapes()) {
-            Text(stringResource(R.string.more))
+        if (hasMore) {
+            LoadMoreOverscrollIndicator(overscrollState, loadingMore)
         }
     }
 }

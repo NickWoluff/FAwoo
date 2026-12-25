@@ -263,10 +263,13 @@ class FawViewModel @Inject constructor(
                         LoadState.Ready(result.value.copy(items = combined, nextUrl = result.value.nextUrl?.takeUnless { it == next })),
                     )
                 }
-                is RepoResult.Failure -> _watchList.value = _watchList.value.copy(
-                    loadingMore = false,
-                    pageError = result.error,
-                )
+                is RepoResult.Failure -> {
+                    _events.tryEmit(AppEvent.ActionFailed)
+                    _watchList.value = _watchList.value.copy(
+                        loadingMore = false,
+                        pageError = result.error,
+                    )
+                }
             }
         }
     }
@@ -344,7 +347,7 @@ class FawViewModel @Inject constructor(
         page: com.nickwoluff.fawoo.data.model.Paged<com.nickwoluff.fawoo.data.model.SubmissionCard>,
     ) = viewModelScope.launch {
         val next = page.nextUrl ?: return@launch
-        state.value = state.value.copy(loadingMore = true)
+        state.value = state.value.copy(loadingMore = true, pageError = null)
         state.value = when (val result = repository.nextPage(next)) {
             is RepoResult.Success -> state.value.copy(
                 loadingMore = false,
@@ -355,7 +358,11 @@ class FawViewModel @Inject constructor(
             )
             is RepoResult.Failure -> {
                 _events.tryEmit(AppEvent.ActionFailed)
-                state.value.copy(loadState = LoadState.Ready(page), loadingMore = false)
+                state.value.copy(
+                    loadState = LoadState.Ready(page),
+                    loadingMore = false,
+                    pageError = result.error,
+                )
             }
         }
     }
@@ -534,7 +541,7 @@ class FawViewModel @Inject constructor(
                 else -> return
             }
         profileFeedJob = viewModelScope.launch {
-            _profileFeed.value = _profileFeed.value.copy(loadingMore = true)
+            _profileFeed.value = _profileFeed.value.copy(loadingMore = true, pageError = null)
             _profileFeed.value = when (val result = loader()) {
                 is RepoResult.Success -> {
                     val combined = page.copy(
@@ -551,7 +558,11 @@ class FawViewModel @Inject constructor(
                 }
                 is RepoResult.Failure -> {
                     _events.tryEmit(AppEvent.ActionFailed)
-                    FeedUiState(LoadState.Ready(page))
+                    _profileFeed.value.copy(
+                        loadState = LoadState.Ready(page),
+                        loadingMore = false,
+                        pageError = result.error,
+                    )
                 }
             }
         }

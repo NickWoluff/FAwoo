@@ -901,6 +901,10 @@ class FaParser @Inject constructor() {
                     it.text().contains("Next", true) || it.attr("value").contains("Next", true)
                 }
         } ?: return null
+        val nextControl = form.select("button:not([disabled]), input[type=submit]:not([disabled])")
+            .firstOrNull {
+                it.text().contains("Next", true) || it.attr("value").contains("Next", true)
+            } ?: return null
         val action = absolute(form.attr("action").ifBlank { baseUrl }, baseUrl)
         if (faPath(action, baseUrl) == null) return null
         val currentUrl = baseUrl.toHttpUrlOrNull()
@@ -916,6 +920,12 @@ class FaParser @Inject constructor() {
         parameters.forEach { (name, values) ->
             url.removeAllQueryParameters(name)
             values.forEach { url.addQueryParameter(name, it.attr("value")) }
+        }
+        val nextName = nextControl.attr("name").trim()
+        val nextValue = nextControl.attr("value").trim()
+        if (nextName.isNotBlank() && nextValue.isNotBlank()) {
+            url.removeAllQueryParameters(nextName)
+            url.addQueryParameter(nextName, nextValue)
         }
         return url.build().toString().takeUnless { it == baseUrl }
     }

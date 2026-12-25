@@ -35,7 +35,10 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
@@ -52,6 +55,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nickwoluff.fawoo.R
 import com.nickwoluff.fawoo.ui.components.FilledActionIconButton
+import com.nickwoluff.fawoo.ui.components.LoadMoreOverscrollEffect
+import com.nickwoluff.fawoo.ui.components.LoadMoreOverscrollIndicator
 import com.nickwoluff.fawoo.data.model.FeedUiState
 import com.nickwoluff.fawoo.data.model.LoadState
 import com.nickwoluff.fawoo.data.model.SearchQuery
@@ -64,6 +69,8 @@ import com.nickwoluff.fawoo.ui.components.ErrorPane
 import com.nickwoluff.fawoo.ui.components.LoadingPane
 import com.nickwoluff.fawoo.ui.components.LoginPrompt
 import com.nickwoluff.fawoo.ui.components.OptionsAction
+import com.nickwoluff.fawoo.ui.components.rememberLoadMoreOverscrollConnection
+import com.nickwoluff.fawoo.ui.components.rememberLoadMoreOverscrollState
 import com.nickwoluff.fawoo.ui.components.SubmissionMasonry
 import com.nickwoluff.fawoo.ui.components.UserAvatar
 import com.nickwoluff.fawoo.ui.components.pageListPadding
@@ -140,6 +147,7 @@ fun HomeScreen(
                         onSubmissionClick = onSubmission,
                         onLoadMore = onLoadMore,
                         loadingMore = state.loadingMore,
+                        pageError = state.pageError,
                         showTitles = showTitles,
                         header = if (showNewsHeader) {
                             {
@@ -252,41 +260,54 @@ private fun WatchListBody(
         is LoadState.Ready -> if (load.value.items.isEmpty()) {
             EmptyPane(stringResource(R.string.empty_feed), Modifier.fillMaxSize())
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = pageListPadding(12.dp)) {
-                items(load.value.items, key = { it.username }) { user ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        onClick = { onProfile(user.username) },
-                    ) {
-                        ListItem(
-                            leadingContent = if (loadAvatar != null) {
-                                {
-                                    val avatar = produceState("", user) { value = loadAvatar(user) }
-                                    UserAvatar(avatar.value, 44.dp)
-                                }
-                            } else null,
-                            supportingContent = { Text("@${user.username}") },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        ) { Nickname(user.displayName, user.hasFaPlus) }
-                    }
-                }
-                if (load.value.nextUrl != null) item {
-                    val error = state.pageError
-                    when {
-                        state.loadingMore -> androidx.compose.foundation.layout.Box(
-                            Modifier.fillMaxWidth().padding(8.dp),
-                            contentAlignment = androidx.compose.ui.Alignment.Center,
-                        ) { androidx.compose.material3.LoadingIndicator() }
-                        error != null -> ErrorPane(error, onLoadMore, onLogin, onVerify, onOpenWeb)
-                        else -> androidx.compose.material3.TextButton(
-                            onClick = onLoadMore,
+            val listState = rememberLazyListState()
+            val hasMore = load.value.nextUrl != null
+            val overscrollState = rememberLoadMoreOverscrollState()
+            val overscrollConnection = rememberLoadMoreOverscrollConnection(
+                state = overscrollState,
+                scrollState = listState,
+                loadMoreEnabled = hasMore && !state.loadingMore,
+                loadKey = load.value.nextUrl,
+                onLoadMore = onLoadMore,
+            )
+            LoadMoreOverscrollEffect(
+                state = overscrollState,
+                loadingMore = state.loadingMore,
+                pageError = state.pageError,
+                loadKey = load.value.nextUrl,
+            )
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationY = -overscrollState.offsetPx }
+                        .nestedScroll(overscrollConnection),
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = pageListPadding(12.dp),
+                    overscrollEffect = null,
+                ) {
+                    items(load.value.items, key = { it.username }) { user ->
+                        Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            onClick = { onProfile(user.username) },
                         ) {
-                            Text(stringResource(R.string.more))
+                            ListItem(
+                                leadingContent = if (loadAvatar != null) {
+                                    {
+                                        val avatar = produceState("", user) { value = loadAvatar(user) }
+                                        UserAvatar(avatar.value, 44.dp)
+                                    }
+                                } else null,
+                                supportingContent = { Text("@${user.username}") },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            ) { Nickname(user.displayName, user.hasFaPlus) }
                         }
                     }
+                }
+                if (hasMore) {
+                    LoadMoreOverscrollIndicator(overscrollState, state.loadingMore)
                 }
             }
         }
@@ -383,6 +404,7 @@ fun BrowseScreen(
                         onSubmissionClick = onSubmission,
                         onLoadMore = onLoadMore,
                         loadingMore = state.loadingMore,
+                        pageError = state.pageError,
                         showTitles = showTitles,
                     )
                 }
@@ -484,6 +506,7 @@ private fun FeedBody(
                     onSubmissionClick = onSubmission,
                     onLoadMore = onLoadMore,
                     loadingMore = state.loadingMore,
+                    pageError = state.pageError,
                     showTitles = showTitles,
                 )
             }

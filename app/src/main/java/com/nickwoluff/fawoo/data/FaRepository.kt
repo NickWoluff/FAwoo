@@ -135,7 +135,7 @@ class FaRepository @Inject constructor(
     }
 
     suspend fun home(): RepoResult<Paged<SubmissionCard>> =
-        fetchParsed("/", "home") { html, url -> parser.parseFeed(html, url) }
+        fetchParsed("/browse/", "home") { html, url -> parser.parseFeed(html, url) }
 
     suspend fun browse(
         query: SearchQuery,
