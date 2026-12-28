@@ -36,10 +36,10 @@ import com.nickwoluff.fawoo.data.model.AppError
 import kotlinx.coroutines.delay
 import kotlin.math.min
 
-private val LoadMoreThreshold = 80.dp
-private val LoadMoreMaxOverscroll = 120.dp
-private val FlingBottomBounce = 12.dp
-private const val LOAD_MORE_RESISTANCE = 0.5f
+private val LoadMoreThreshold = 30.dp
+private val LoadMoreMaxOverscroll = 72.dp
+private val FlingBottomBounce = 10.dp
+private const val LOAD_MORE_RESISTANCE = 0.45f
 
 internal fun resistedOverscrollDelta(availablePx: Float): Float =
     if (availablePx < 0f) -availablePx * LOAD_MORE_RESISTANCE else 0f
@@ -309,3 +309,4 @@ internal fun BoxScope.LoadMoreOverscrollIndicator(
         }
     }
 }
+

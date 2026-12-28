@@ -9,9 +9,9 @@ import org.junit.Test
 
 class AutoPaginationTest {
     @Test
-    fun overscrollUsesHalfTravelElasticResistance() {
-        assertThat(resistedOverscrollDelta(-160f)).isWithin(0.001f).of(80f)
-        assertThat(resistedOverscrollDelta(-40f)).isWithin(0.001f).of(20f)
+    fun overscrollUsesElasticResistance() {
+        assertThat(resistedOverscrollDelta(-160f)).isWithin(0.001f).of(72f)
+        assertThat(resistedOverscrollDelta(-40f)).isWithin(0.001f).of(18f)
         assertThat(resistedOverscrollDelta(20f)).isEqualTo(0f)
     }
 
